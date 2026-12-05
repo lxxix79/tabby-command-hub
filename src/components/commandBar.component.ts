@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild } from '@angular/core'
+import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild } from '@angular/core'
 import { Subscription } from 'rxjs'
 import {
   COLOR_PRESETS,
@@ -249,7 +249,9 @@ interface ContextMenuState {
           </div>
         </div>
       </ng-container>
+    </div>
 
+    <div #overlayPortal class="ch-overlay-portal">
       <div
         class="ch-glass-popover ch-context-menu"
         *ngIf="ctxMenu.visible && ctxMenu.cmd"
@@ -267,10 +269,20 @@ interface ContextMenuState {
         <div class="ch-ctx-item danger" (click)="hub.deleteCommand(hub.activeGroup.id, ctxMenu.cmd!.id); closeCtxMenu()">{{ hub.t('ctxDelete') }}</div>
       </div>
 
-      <div class="ch-modal-backdrop" *ngIf="varModal.visible" (click)="varModal.visible = false">
-        <div class="ch-modal" (click)="$event.stopPropagation()">
-          <div class="ch-modal-title">
-            {{ hub.t('varModalTitle') }}: {{ varModal.cmd?.name }}
+      <div
+        class="ch-modal-backdrop"
+        *ngIf="varModal.visible"
+        (mousedown)="onBackdropMouseDown($event)"
+        (click)="onBackdropClick($event, 'var')"
+      >
+        <div
+          class="ch-modal"
+          [class.dragging]="isDraggingModal"
+          [style.transform]="modalTransform"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="ch-modal-title" (mousedown)="onModalDragStart($event)">
+            <span>{{ hub.t('varModalTitle') }}: {{ varModal.cmd?.name }}</span>
             <span class="ch-badge-broadcast" *ngIf="varModal.target !== 'current'">
               {{ varModal.target === 'all' ? 'ALL' : hub.t('targetCurrentTab') }}
             </span>
@@ -298,10 +310,20 @@ interface ContextMenuState {
         </div>
       </div>
 
-      <div class="ch-modal-backdrop" *ngIf="confirmModal.visible" (click)="confirmModal.visible = false">
-        <div class="ch-modal" (click)="$event.stopPropagation()">
-          <div class="ch-modal-title ch-danger-title">
-            {{ hub.t('confirmTitle') }}
+      <div
+        class="ch-modal-backdrop"
+        *ngIf="confirmModal.visible"
+        (mousedown)="onBackdropMouseDown($event)"
+        (click)="onBackdropClick($event, 'confirm')"
+      >
+        <div
+          class="ch-modal"
+          [class.dragging]="isDraggingModal"
+          [style.transform]="modalTransform"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="ch-modal-title ch-danger-title" (mousedown)="onModalDragStart($event)">
+            <span>{{ hub.t('confirmTitle') }}</span>
             <span *ngIf="confirmModal.target !== 'current'" class="ch-confirm-sub">
               {{ confirmModal.target === 'all'
                 ? hub.t('confirmTargetAll', { count: confirmModal.targetCount })
@@ -321,9 +343,21 @@ interface ContextMenuState {
         </div>
       </div>
 
-      <div class="ch-modal-backdrop" *ngIf="editModal.visible" (click)="editModal.visible = false">
-        <div class="ch-modal ch-modal-wide" (click)="$event.stopPropagation()">
-          <div class="ch-modal-title">{{ editModal.form.id ? hub.t('editCmdTitle') : hub.t('addCmdTitle') }}</div>
+      <div
+        class="ch-modal-backdrop"
+        *ngIf="editModal.visible"
+        (mousedown)="onBackdropMouseDown($event)"
+        (click)="onBackdropClick($event, 'edit')"
+      >
+        <div
+          class="ch-modal ch-modal-wide"
+          [class.dragging]="isDraggingModal"
+          [style.transform]="modalTransform"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="ch-modal-title" (mousedown)="onModalDragStart($event)">
+            <span>{{ editModal.form.id ? hub.t('editCmdTitle') : hub.t('addCmdTitle') }}</span>
+          </div>
           <div class="ch-modal-body">
             <div class="ch-row">
               <div class="ch-field flex-1">
@@ -384,9 +418,21 @@ interface ContextMenuState {
         </div>
       </div>
 
-      <div class="ch-modal-backdrop" *ngIf="groupModal.visible" (click)="groupModal.visible = false">
-        <div class="ch-modal" (click)="$event.stopPropagation()">
-          <div class="ch-modal-title">{{ hub.t('addGroupTitle') }}</div>
+      <div
+        class="ch-modal-backdrop"
+        *ngIf="groupModal.visible"
+        (mousedown)="onBackdropMouseDown($event)"
+        (click)="onBackdropClick($event, 'group')"
+      >
+        <div
+          class="ch-modal"
+          [class.dragging]="isDraggingModal"
+          [style.transform]="modalTransform"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="ch-modal-title" (mousedown)="onModalDragStart($event)">
+            <span>{{ hub.t('addGroupTitle') }}</span>
+          </div>
           <div class="ch-modal-body">
             <div class="ch-field">
               <label>{{ hub.t('fieldGroupName') }}</label>
@@ -408,15 +454,12 @@ interface ContextMenuState {
   styles: [`
     .ch-wrapper {
       position: relative;
-      background: linear-gradient(180deg, rgba(34, 38, 46, 0.84) 0%, rgba(22, 25, 31, 0.92) 100%);
-      backdrop-filter: blur(28px) saturate(190%);
-      -webkit-backdrop-filter: blur(28px) saturate(190%);
-      color: rgba(255, 255, 255, 0.92);
-      border-top: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      background: var(--theme-bg-more, #181b21);
+      color: var(--theme-fg, #e6edf3);
+      border-top: 1px solid var(--bs-border-color, #2a303c);
       font-size: 12px;
       user-select: none;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
     }
 
@@ -425,29 +468,29 @@ interface ContextMenuState {
       align-items: center;
       justify-content: space-between;
       padding: 0 12px;
-      height: 24px;
+      height: 26px;
       cursor: pointer;
-      color: rgba(255, 255, 255, 0.72);
-      transition: background 0.15s ease, color 0.15s ease;
+      color: #9aa4b2;
+      transition: background 0.14s ease, color 0.14s ease;
     }
     .ch-collapsed-bar:hover {
-      background: rgba(255, 255, 255, 0.06);
-      color: rgba(255, 255, 255, 0.95);
+      background: #212630;
+      color: #f0f4f8;
     }
-    .ch-brand { font-weight: 600; font-size: 11px; letter-spacing: -0.01em; }
-    .ch-collapsed-meta { font-size: 11px; opacity: 0.75; }
-    .ch-expand-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; opacity: 0.85; }
+    .ch-brand { font-weight: 600; font-size: 11px; letter-spacing: 0.02em; }
+    .ch-collapsed-meta { font-size: 11px; opacity: 0.8; }
+    .ch-expand-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
 
     .ch-dock-bar {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 7px 10px;
-      min-height: 44px;
+      padding: 6px 10px;
+      min-height: 42px;
     }
     .ch-compact .ch-dock-bar {
       padding: 4px 8px;
-      min-height: 36px;
+      min-height: 34px;
     }
 
     .ch-left-controls {
@@ -464,58 +507,55 @@ interface ContextMenuState {
       align-items: center;
       gap: 6px;
       padding: 0 11px;
-      height: 30px;
-      border-radius: 10px;
-      border: 1px solid rgba(100, 181, 255, 0.45);
-      background: linear-gradient(180deg, rgba(10, 132, 255, 0.92) 0%, rgba(0, 106, 224, 0.94) 100%);
+      height: 29px;
+      border-radius: 7px;
+      border: 1px solid #3b82f6;
+      background: var(--bs-primary, #3b82f6);
       color: #ffffff;
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 600;
-      letter-spacing: -0.01em;
       cursor: pointer;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 2px 10px rgba(10, 132, 255, 0.32);
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), filter 0.14s ease, box-shadow 0.14s ease;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
       white-space: nowrap;
     }
-    .ch-compact .ch-group-btn { height: 26px; padding: 0 9px; border-radius: 8px; font-size: 12px; }
-    .ch-group-btn:hover { filter: brightness(1.08); }
-    .ch-group-btn:active { transform: scale(0.96); }
-    .ch-group-btn.drag-hover { outline: 2px solid rgba(125, 211, 252, 0.9); outline-offset: 1px; }
-    .ch-chevron-svg { opacity: 0.88; }
+    .ch-compact .ch-group-btn { height: 25px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; }
+    .ch-group-btn:hover { background: #2563eb; border-color: #2563eb; }
+    .ch-group-btn:active { transform: scale(0.97); }
+    .ch-group-btn.drag-hover { outline: 2px solid #93c5fd; outline-offset: 1px; }
+    .ch-chevron-svg { opacity: 0.9; }
 
     .ch-square-icon-btn {
-      width: 30px;
-      height: 30px;
-      border-radius: 9px;
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.05) 100%);
-      color: rgba(255, 255, 255, 0.78);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.25);
+      width: 29px;
+      height: 29px;
+      border-radius: 7px;
+      border: 1px solid #2e3442;
+      background: #222731;
+      color: #a8b3c2;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s ease, color 0.14s ease;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
     }
-    .ch-compact .ch-square-icon-btn { width: 26px; height: 26px; border-radius: 8px; }
-    .ch-sm-icon-btn { width: 28px; height: 28px; }
+    .ch-compact .ch-square-icon-btn { width: 25px; height: 25px; border-radius: 6px; }
+    .ch-sm-icon-btn { width: 27px; height: 27px; }
     .ch-compact .ch-sm-icon-btn { width: 24px; height: 24px; }
     .ch-square-icon-btn:hover {
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.09) 100%);
+      background: #2b313f;
+      border-color: #3c4456;
       color: #ffffff;
     }
-    .ch-square-icon-btn:active { transform: scale(0.94); }
+    .ch-square-icon-btn:active { transform: scale(0.96); }
     .ch-square-icon-btn.active {
-      border-color: rgba(10, 132, 255, 0.55);
-      background: linear-gradient(180deg, rgba(10, 132, 255, 0.3) 0%, rgba(10, 132, 255, 0.15) 100%);
-      color: #64b5ff;
-      box-shadow: inset 0 1px 0 rgba(147, 197, 253, 0.35);
+      border-color: rgba(59, 130, 246, 0.6);
+      background: rgba(59, 130, 246, 0.16);
+      color: #60a5fa;
     }
 
     .ch-divider {
       width: 1px;
-      height: 20px;
-      background: rgba(255, 255, 255, 0.13);
+      height: 18px;
+      background: #2d3340;
       flex-shrink: 0;
     }
 
@@ -527,7 +567,7 @@ interface ContextMenuState {
       min-width: 0;
       overflow-x: auto;
       scrollbar-width: none;
-      padding: 2px 1px;
+      padding: 1px 0;
     }
     .ch-commands::-webkit-scrollbar { display: none; }
 
@@ -535,43 +575,42 @@ interface ContextMenuState {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      height: 30px;
-      padding: 0 12px;
-      border-radius: 9px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      font-size: 12.5px;
+      height: 29px;
+      padding: 0 11px;
+      border-radius: 7px;
+      border: 1px solid #343b49;
+      font-size: 12px;
       font-weight: 500;
-      letter-spacing: -0.01em;
       white-space: nowrap;
       cursor: pointer;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), filter 0.14s ease, box-shadow 0.14s ease;
+      transition: filter 0.12s ease, transform 0.1s ease, border-color 0.12s ease;
     }
-    .ch-compact .ch-cmd-tile { height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px; }
-    .ch-cmd-tile:hover { filter: brightness(1.14); }
-    .ch-cmd-tile:active { transform: scale(0.96); }
+    .ch-compact .ch-cmd-tile { height: 25px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; }
+    .ch-cmd-tile:hover { filter: brightness(1.12); }
+    .ch-cmd-tile:active { transform: scale(0.97); }
     .ch-cmd-tile.dragging { opacity: 0.35; }
-    .ch-cmd-tile.drop-before { box-shadow: -3px 0 0 0 #0a84ff !important; }
-    .ch-cmd-tile.drop-after { box-shadow: 3px 0 0 0 #0a84ff !important; }
+    .ch-cmd-tile.drop-before { box-shadow: -2.5px 0 0 0 #3b82f6 !important; }
+    .ch-cmd-tile.drop-after { box-shadow: 2.5px 0 0 0 #3b82f6 !important; }
 
     .ch-add-cmd-tile {
       display: inline-flex;
       align-items: center;
-      height: 30px;
-      padding: 0 12px;
-      border-radius: 9px;
-      border: 1px dashed rgba(10, 132, 255, 0.5);
-      background: rgba(10, 132, 255, 0.08);
-      color: #64b5ff;
-      font-size: 12.5px;
+      height: 29px;
+      padding: 0 11px;
+      border-radius: 7px;
+      border: 1px dashed rgba(59, 130, 246, 0.48);
+      background: transparent;
+      color: #60a5fa;
+      font-size: 12px;
       font-weight: 500;
       white-space: nowrap;
       cursor: pointer;
       flex-shrink: 0;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s ease, border-color 0.14s ease;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
     }
-    .ch-compact .ch-add-cmd-tile { height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px; }
-    .ch-add-cmd-tile:hover { background: rgba(10, 132, 255, 0.17); border-color: rgba(100, 181, 255, 0.8); }
-    .ch-add-cmd-tile:active { transform: scale(0.96); }
+    .ch-compact .ch-add-cmd-tile { height: 25px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; }
+    .ch-add-cmd-tile:hover { background: rgba(59, 130, 246, 0.12); border-color: #60a5fa; color: #93c5fd; }
+    .ch-add-cmd-tile:active { transform: scale(0.97); }
 
     .ch-warn-badge {
       display: inline-flex;
@@ -579,8 +618,8 @@ interface ContextMenuState {
       justify-content: center;
       width: 14px;
       height: 14px;
-      border-radius: 5px;
-      background: #ff453a;
+      border-radius: 4px;
+      background: #ef4444;
       color: #fff;
       font-size: 9.5px;
       font-weight: 700;
@@ -590,47 +629,46 @@ interface ContextMenuState {
     .ch-right-controls { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 
     .ch-glass-popover {
-      background: rgba(34, 38, 46, 0.82);
-      backdrop-filter: blur(36px) saturate(210%);
-      -webkit-backdrop-filter: blur(36px) saturate(210%);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 13px;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 42px rgba(0, 0, 0, 0.56);
+      background: var(--theme-bg-more, #1c2028);
+      color: var(--theme-fg, #e6edf3);
+      border: 1px solid #323948;
+      border-radius: 10px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
     }
-    .ch-glass-sep { height: 1px; background: rgba(255, 255, 255, 0.11); margin: 4px 6px; }
+    .ch-glass-sep { height: 1px; background: #2c3340; margin: 4px 6px; }
 
     .ch-group-menu {
       position: absolute;
       left: 0;
-      bottom: calc(100% + 8px);
+      bottom: calc(100% + 6px);
       min-width: 184px;
       max-height: 270px;
       overflow-y: auto;
-      padding: 5px;
+      padding: 4px;
       z-index: 9998;
     }
-    .ch-group-menu-hint { font-size: 10.5px; color: #64b5ff; padding: 4px 9px 6px; }
+    .ch-group-menu-hint { font-size: 10.5px; color: #60a5fa; padding: 4px 9px 6px; }
     .ch-group-menu-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
       padding: 7px 10px;
-      border-radius: 8px;
+      border-radius: 6px;
       cursor: pointer;
       font-size: 12.5px;
       transition: background 0.12s ease;
     }
-    .ch-group-menu-item:hover { background: rgba(255, 255, 255, 0.1); }
-    .ch-group-menu-item.active { background: rgba(10, 132, 255, 0.26); color: #64b5ff; font-weight: 600; }
-    .ch-group-menu-item.drag-target { outline: 1.5px solid #0a84ff; background: rgba(10, 132, 255, 0.28); }
-    .ch-gm-count { font-size: 11px; opacity: 0.58; }
-    .ch-gm-add { color: #64b5ff; font-weight: 500; }
+    .ch-group-menu-item:hover { background: #272d39; }
+    .ch-group-menu-item.active { background: rgba(59, 130, 246, 0.18); color: #60a5fa; font-weight: 600; }
+    .ch-group-menu-item.drag-target { outline: 1.5px solid #3b82f6; background: rgba(59, 130, 246, 0.22); }
+    .ch-gm-count { font-size: 11px; color: #8b95a5; }
+    .ch-gm-add { color: #60a5fa; font-weight: 500; }
 
     .ch-compose-section {
       position: relative;
-      background: rgba(16, 18, 23, 0.58);
-      border-top: 1px solid rgba(255, 255, 255, 0.09);
+      background: var(--theme-bg-more-2, #13161b);
+      border-top: 1px solid #252b36;
       padding: 7px 10px 8px;
     }
 
@@ -647,16 +685,16 @@ interface ContextMenuState {
       justify-content: center;
     }
     .ch-resize-grabber {
-      width: 36px;
+      width: 34px;
       height: 3px;
       border-radius: 2px;
-      background: rgba(255, 255, 255, 0.16);
+      background: #313847;
       transition: background 0.14s ease, width 0.14s ease;
     }
     .ch-resize-sash:hover .ch-resize-grabber,
     .ch-resize-sash.resizing .ch-resize-grabber {
-      width: 56px;
-      background: rgba(10, 132, 255, 0.85);
+      width: 54px;
+      background: #3b82f6;
     }
 
     .ch-compose-row { display: flex; align-items: stretch; gap: 8px; }
@@ -667,24 +705,23 @@ interface ContextMenuState {
       min-height: 34px;
       max-height: 280px;
       resize: none;
-      background: rgba(0, 0, 0, 0.46);
-      color: rgba(255, 255, 255, 0.94);
-      border: 1px solid rgba(255, 255, 255, 0.13);
-      border-radius: 10px;
-      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
-      padding: 8px 36px 8px 12px;
+      background: #0d1015;
+      color: #f0f4f8;
+      border: 1px solid #2d3442;
+      border-radius: 8px;
+      padding: 7px 36px 7px 12px;
       font-size: 13px;
-      line-height: 1.4;
+      line-height: 1.45;
       outline: none;
       font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       user-select: text;
       box-sizing: border-box;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      transition: border-color 0.14s ease, box-shadow 0.14s ease;
     }
-    .ch-compose-textarea::placeholder { color: rgba(255, 255, 255, 0.36); }
+    .ch-compose-textarea::placeholder { color: #636d7e; }
     .ch-compose-textarea:focus {
-      border-color: rgba(10, 132, 255, 0.7);
-      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 2.5px rgba(10, 132, 255, 0.22);
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22);
     }
 
     .ch-history-btn {
@@ -694,28 +731,28 @@ interface ContextMenuState {
       transform: translateY(-50%);
       width: 24px;
       height: 24px;
-      border-radius: 7px;
-      border: 1px solid rgba(255, 255, 255, 0.13);
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.04) 100%);
-      color: rgba(255, 255, 255, 0.72);
+      border-radius: 6px;
+      border: 1px solid #2c3340;
+      background: #1a1f28;
+      color: #9aa4b2;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      transition: all 0.14s ease;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
     }
     .ch-history-btn:hover,
     .ch-history-btn.open {
-      background: rgba(10, 132, 255, 0.28);
-      border-color: rgba(10, 132, 255, 0.6);
-      color: #ffffff;
+      background: rgba(59, 130, 246, 0.18);
+      border-color: rgba(59, 130, 246, 0.55);
+      color: #60a5fa;
     }
 
     .ch-history-popover {
       position: absolute;
       left: 0;
       right: 0;
-      bottom: calc(100% + 8px);
+      bottom: calc(100% + 6px);
       max-height: 250px;
       display: flex;
       flex-direction: column;
@@ -727,55 +764,56 @@ interface ContextMenuState {
       align-items: center;
       gap: 8px;
       padding: 8px 10px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      background: rgba(255, 255, 255, 0.04);
+      border-bottom: 1px solid #2b313f;
+      background: #171a21;
     }
-    .ch-hist-title { font-size: 11.5px; font-weight: 600; white-space: nowrap; opacity: 0.85; }
+    .ch-hist-title { font-size: 11.5px; font-weight: 600; white-space: nowrap; color: #c9d1d9; }
     .ch-hist-search {
       flex: 1;
-      background: rgba(0, 0, 0, 0.36);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 7px;
-      color: inherit;
+      background: #0d1015;
+      border: 1px solid #2f3644;
+      border-radius: 6px;
+      color: #f0f4f8;
       padding: 4px 9px;
       font-size: 11.5px;
       outline: none;
       user-select: text;
     }
-    .ch-hist-search:focus { border-color: rgba(10, 132, 255, 0.65); }
-    .ch-hist-clear { border: none; background: transparent; color: #ff6961; font-size: 11.5px; font-weight: 500; cursor: pointer; }
-    .ch-hist-list { overflow-y: auto; max-height: 200px; padding: 5px; }
-    .ch-hist-empty { padding: 16px; text-align: center; font-size: 12px; opacity: 0.55; }
+    .ch-hist-search:focus { border-color: #3b82f6; }
+    .ch-hist-clear { border: none; background: transparent; color: #f87171; font-size: 11.5px; font-weight: 500; cursor: pointer; }
+    .ch-hist-list { overflow-y: auto; max-height: 200px; padding: 4px; }
+    .ch-hist-empty { padding: 16px; text-align: center; font-size: 12px; color: #7a8596; }
     .ch-hist-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       padding: 6px 9px;
-      border-radius: 8px;
+      border-radius: 6px;
       cursor: pointer;
       transition: background 0.12s ease;
     }
-    .ch-hist-item:hover { background: rgba(255, 255, 255, 0.09); }
+    .ch-hist-item:hover { background: #262c38; }
     .ch-hist-cmd {
       flex: 1;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: rgba(255, 255, 255, 0.9);
+      color: #e6edf3;
       font-size: 12px;
       font-family: "SF Mono", ui-monospace, monospace;
     }
     .ch-hist-send-mini {
-      border: 1px solid rgba(10, 132, 255, 0.4);
-      background: rgba(10, 132, 255, 0.2);
-      color: #64b5ff;
-      border-radius: 6px;
+      border: 1px solid rgba(59, 130, 246, 0.4);
+      background: rgba(59, 130, 246, 0.15);
+      color: #60a5fa;
+      border-radius: 5px;
       padding: 1px 7px;
       font-size: 11px;
       cursor: pointer;
       flex-shrink: 0;
     }
+    .ch-hist-send-mini:hover { background: #3b82f6; color: #fff; }
 
     .ch-compose-controls { display: flex; align-items: stretch; gap: 8px; flex-shrink: 0; }
 
@@ -783,62 +821,65 @@ interface ContextMenuState {
       display: inline-flex;
       align-items: stretch;
       padding: 3px;
-      border-radius: 10px;
-      background: rgba(0, 0, 0, 0.34);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.38);
+      border-radius: 8px;
+      background: #0d1015;
+      border: 1px solid #2b313f;
       gap: 2px;
     }
     .ch-seg-btn {
-      padding: 0 12px;
-      border-radius: 7.5px;
-      border: 1px solid transparent;
+      padding: 0 11px;
+      border-radius: 6px;
+      border: none;
       background: transparent;
-      color: rgba(255, 255, 255, 0.62);
+      color: #8c96a6;
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
       white-space: nowrap;
-      transition: all 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: background 0.14s ease, color 0.14s ease;
     }
-    .ch-seg-btn:hover { color: rgba(255, 255, 255, 0.9); }
+    .ch-seg-btn:hover { color: #e6edf3; }
     .ch-seg-btn.active {
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.1) 100%);
-      border-color: rgba(255, 255, 255, 0.18);
+      background: var(--bs-primary, #3b82f6);
       color: #ffffff;
       font-weight: 600;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 4px rgba(0, 0, 0, 0.32);
     }
 
     .ch-send-btn {
       padding: 0 16px;
       min-height: 34px;
-      border-radius: 10px;
-      border: 1px solid rgba(100, 181, 255, 0.45);
-      background: linear-gradient(180deg, rgba(10, 132, 255, 0.92) 0%, rgba(0, 106, 224, 0.94) 100%);
+      border-radius: 8px;
+      border: 1px solid #3b82f6;
+      background: var(--bs-primary, #3b82f6);
       color: #ffffff;
       font-size: 12.5px;
       font-weight: 600;
-      letter-spacing: -0.01em;
       cursor: pointer;
       white-space: nowrap;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 2px 10px rgba(10, 132, 255, 0.32);
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), filter 0.14s ease;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
     }
-    .ch-send-btn:hover { filter: brightness(1.08); }
-    .ch-send-btn:active { transform: scale(0.96); }
+    .ch-send-btn:hover { background: #2563eb; border-color: #2563eb; }
+    .ch-send-btn:active { transform: scale(0.97); }
 
-    .ch-context-menu { position: fixed; min-width: 185px; padding: 5px; z-index: 9999; }
-    .ch-ctx-item { padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 12.5px; transition: background 0.12s ease; }
-    .ch-ctx-item:hover { background: rgba(255, 255, 255, 0.11); }
-    .ch-ctx-item.danger { color: #ff6961; }
+    .ch-overlay-portal {
+      color: #e6edf3;
+      font-size: 12px;
+      user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .ch-context-menu { position: fixed; min-width: 185px; padding: 4px; z-index: 9999; }
+    .ch-ctx-item { padding: 7px 10px; border-radius: 6px; cursor: pointer; font-size: 12.5px; transition: background 0.12s ease; }
+    .ch-ctx-item:hover { background: #272d39; }
+    .ch-ctx-item.danger { color: #f87171; }
 
     .ch-modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.48);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
+      padding: 16px;
+      box-sizing: border-box;
+      background: rgba(0, 0, 0, 0.56);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -846,148 +887,174 @@ interface ContextMenuState {
     }
     .ch-modal {
       width: 420px;
-      max-width: 92vw;
-      background: rgba(34, 38, 46, 0.86);
-      backdrop-filter: blur(36px) saturate(200%);
-      -webkit-backdrop-filter: blur(36px) saturate(200%);
-      color: rgba(255, 255, 255, 0.94);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 16px;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 24px 56px rgba(0, 0, 0, 0.62);
+      max-width: calc(100vw - 32px);
+      max-height: calc(100vh - 32px);
+      display: flex;
+      flex-direction: column;
+      background: var(--theme-bg-more, #1b1f27);
+      color: var(--theme-fg, #e6edf3);
+      border: 1px solid #323948;
+      border-radius: 12px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
       overflow: hidden;
+    }
+    .ch-modal.dragging {
+      border-color: #465066;
+      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.65);
     }
     .ch-modal-wide { width: 500px; }
     .ch-modal-title {
-      padding: 14px 18px;
+      padding: 13px 18px;
       font-weight: 600;
       font-size: 14px;
-      letter-spacing: -0.01em;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      background: #171a21;
+      border-bottom: 1px solid #2b313f;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      flex-shrink: 0;
+      cursor: grab;
+      user-select: none;
     }
-    .ch-danger-title { color: #ff6961; }
-    .ch-confirm-sub { font-size: 11.5px; font-weight: 500; opacity: 0.82; }
+    .ch-modal.dragging .ch-modal-title {
+      cursor: grabbing;
+    }
+    .ch-danger-title { color: #f87171; }
+    .ch-confirm-sub { font-size: 11.5px; font-weight: 500; color: #9aa4b2; }
     .ch-badge-broadcast {
-      background: rgba(10, 132, 255, 0.25);
-      border: 1px solid rgba(10, 132, 255, 0.45);
-      color: #64b5ff;
+      background: rgba(59, 130, 246, 0.16);
+      border: 1px solid rgba(59, 130, 246, 0.4);
+      color: #60a5fa;
       font-size: 10.5px;
       padding: 2px 7px;
-      border-radius: 6px;
+      border-radius: 5px;
     }
-    .ch-modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+    .ch-modal-body {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      overflow-y: auto;
+      min-height: 0;
+      flex: 1 1 auto;
+    }
     .ch-modal-footer {
-      padding: 12px 18px;
-      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 11px 18px;
+      border-top: 1px solid #2b313f;
       display: flex;
       justify-content: flex-end;
       gap: 8px;
-      background: rgba(0, 0, 0, 0.14);
+      background: #171a21;
+      flex-shrink: 0;
     }
 
     .ch-row { display: flex; gap: 10px; align-items: center; }
     .flex-1 { flex: 1; }
     .ch-field { display: flex; flex-direction: column; gap: 5px; }
-    .ch-field label { font-size: 11.5px; color: rgba(255, 255, 255, 0.68); font-weight: 500; }
+    .ch-field label { font-size: 11.5px; color: #9aa4b2; font-weight: 500; }
     .ch-field input,
     .ch-field textarea,
     .ch-field select {
-      background: rgba(0, 0, 0, 0.36);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      color: inherit;
-      border-radius: 9px;
+      background: #101319;
+      border: 1px solid #2f3644;
+      color: #f0f4f8;
+      border-radius: 7px;
       padding: 7px 10px;
       font-size: 12.5px;
       outline: none;
       font-family: inherit;
       user-select: text;
+      color-scheme: dark;
     }
-    .ch-field textarea { font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; resize: vertical; }
+    .ch-field textarea { font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; resize: vertical; line-height: 1.45; }
     .ch-field input:focus,
     .ch-field textarea:focus,
     .ch-field select:focus {
-      border-color: rgba(10, 132, 255, 0.72);
-      box-shadow: 0 0 0 2.5px rgba(10, 132, 255, 0.22);
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
     }
 
-    .ch-options-row { justify-content: space-between; flex-wrap: wrap; }
-    .ch-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
-    .ch-inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: rgba(255, 255, 255, 0.75); }
+    .ch-options-row { justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    .ch-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #d0d7e2; cursor: pointer; }
+    .ch-inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #9aa4b2; }
     .ch-inline-field input {
-      background: rgba(0, 0, 0, 0.36);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      color: inherit;
-      border-radius: 7px;
-      padding: 4px 7px;
+      background: #101319;
+      border: 1px solid #2f3644;
+      color: #f0f4f8;
+      border-radius: 6px;
+      padding: 4px 8px;
       font-size: 12px;
+      outline: none;
     }
+    .ch-inline-field input:focus { border-color: #3b82f6; }
 
     .ch-colors { display: flex; gap: 7px; flex-wrap: wrap; }
     .ch-color-tile-choice {
       padding: 5px 12px;
-      border-radius: 8px;
+      border-radius: 7px;
       border: 1px solid transparent;
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
-      transition: transform 0.12s ease;
+      transition: transform 0.1s ease, filter 0.12s ease;
     }
-    .ch-color-tile-choice:active { transform: scale(0.95); }
-    .ch-color-tile-choice.selected { outline: 2px solid rgba(255, 255, 255, 0.9); outline-offset: 1px; }
+    .ch-color-tile-choice:hover { filter: brightness(1.1); }
+    .ch-color-tile-choice:active { transform: scale(0.96); }
+    .ch-color-tile-choice.selected { outline: 2px solid #ffffff; outline-offset: 1px; }
 
     .ch-preview-box {
-      background: rgba(0, 0, 0, 0.42);
-      border: 1px solid rgba(255, 255, 255, 0.11);
-      border-radius: 10px;
+      background: #0d1015;
+      border: 1px solid #2b313f;
+      border-radius: 8px;
       padding: 9px 11px;
       max-height: 120px;
       overflow: auto;
     }
-    .ch-preview-label { font-size: 11px; opacity: 0.6; margin-bottom: 4px; }
+    .ch-preview-label { font-size: 11px; color: #8b95a5; margin-bottom: 4px; }
     .ch-preview-box code {
       white-space: pre-wrap;
       word-break: break-all;
       font-size: 12px;
-      color: #64b5ff;
+      color: #60a5fa;
       font-family: "SF Mono", ui-monospace, monospace;
     }
     .ch-confirm-name { margin: 0; font-weight: 600; }
 
     .ch-btn-primary, .ch-btn-secondary, .ch-btn-danger {
       border: 1px solid transparent;
-      border-radius: 9px;
-      padding: 7px 16px;
+      border-radius: 7px;
+      padding: 6px 15px;
       font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
-      transition: transform 0.12s ease, filter 0.12s ease;
+      transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
     }
-    .ch-btn-primary:hover, .ch-btn-secondary:hover, .ch-btn-danger:hover { filter: brightness(1.08); }
-    .ch-btn-primary:active, .ch-btn-secondary:active, .ch-btn-danger:active { transform: scale(0.96); }
+    .ch-btn-primary:active, .ch-btn-secondary:active, .ch-btn-danger:active { transform: scale(0.97); }
     .ch-btn-primary {
-      background: linear-gradient(180deg, #0a84ff 0%, #006ae0 100%);
-      border-color: rgba(100, 181, 255, 0.45);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      background: #3b82f6;
+      border-color: #3b82f6;
       color: #fff;
     }
+    .ch-btn-primary:hover { background: #2563eb; border-color: #2563eb; }
     .ch-btn-secondary {
-      background: rgba(255, 255, 255, 0.11);
-      border-color: rgba(255, 255, 255, 0.14);
-      color: inherit;
+      background: #252b36;
+      border-color: #363e4d;
+      color: #d8dee9;
     }
+    .ch-btn-secondary:hover { background: #2f3644; color: #ffffff; }
     .ch-btn-danger {
-      background: linear-gradient(180deg, #ff453a 0%, #d93025 100%);
-      border-color: rgba(255, 138, 128, 0.45);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+      background: #ef4444;
+      border-color: #ef4444;
       color: #fff;
     }
+    .ch-btn-danger:hover { background: #dc2626; border-color: #dc2626; }
   `],
 })
-export class CommandBarComponent implements OnInit, OnDestroy {
+export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('composeInput') composeInputRef?: ElementRef<HTMLTextAreaElement>
+  @ViewChild('overlayPortal') overlayPortalRef?: ElementRef<HTMLDivElement>
+  private overlayPortalEl: HTMLDivElement | null = null
 
   colorPresets = COLOR_PRESETS
 
@@ -1011,6 +1078,20 @@ export class CommandBarComponent implements OnInit, OnDestroy {
   private resizeStartHeight = 38
   private boundResizeMove = (ev: MouseEvent) => this.onResizeMove(ev)
   private boundResizeUp = () => this.onResizeEnd()
+
+  isDraggingModal = false
+  modalOffset = { x: 0, y: 0 }
+  private modalDragStartMouseX = 0
+  private modalDragStartMouseY = 0
+  private modalDragOriginOffsetX = 0
+  private modalDragOriginOffsetY = 0
+  private modalDragBaseLeft = 0
+  private modalDragBaseTop = 0
+  private modalDragWidth = 0
+  private modalDragHeight = 0
+  private backdropMouseDown = false
+  private boundModalDragMove = (ev: MouseEvent) => this.onModalDragMove(ev)
+  private boundModalDragUp = () => this.onModalDragEnd()
 
   ctxMenu: ContextMenuState = { visible: false, x: 0, y: 0, cmd: null }
 
@@ -1072,11 +1153,104 @@ export class CommandBarComponent implements OnInit, OnDestroy {
     )
   }
 
+  ngAfterViewInit(): void {
+    const el = this.overlayPortalRef?.nativeElement
+    if (el && el.parentElement !== document.body) {
+      document.body.appendChild(el)
+      this.overlayPortalEl = el
+    }
+  }
+
   ngOnDestroy(): void {
     this.sub.unsubscribe()
     clearTimeout(this.groupHoverTimer)
     document.removeEventListener('mousemove', this.boundResizeMove)
     document.removeEventListener('mouseup', this.boundResizeUp)
+    document.removeEventListener('mousemove', this.boundModalDragMove)
+    document.removeEventListener('mouseup', this.boundModalDragUp)
+    if (this.overlayPortalEl && this.overlayPortalEl.parentElement) {
+      this.overlayPortalEl.parentElement.removeChild(this.overlayPortalEl)
+    }
+    this.overlayPortalEl = null
+  }
+
+  get modalTransform(): string {
+    if (this.modalOffset.x === 0 && this.modalOffset.y === 0) return ''
+    return `translate3d(${this.modalOffset.x}px, ${this.modalOffset.y}px, 0)`
+  }
+
+  private resetModalPosition(): void {
+    this.onModalDragEnd()
+    this.modalOffset = { x: 0, y: 0 }
+  }
+
+  onBackdropMouseDown(ev: MouseEvent): void {
+    this.backdropMouseDown = ev.target === ev.currentTarget
+  }
+
+  onBackdropClick(ev: MouseEvent, modal: 'var' | 'confirm' | 'edit' | 'group'): void {
+    const shouldClose = this.backdropMouseDown && ev.target === ev.currentTarget
+    this.backdropMouseDown = false
+    if (!shouldClose) return
+    if (modal === 'var') this.varModal.visible = false
+    else if (modal === 'confirm') this.confirmModal.visible = false
+    else if (modal === 'edit') this.editModal.visible = false
+    else if (modal === 'group') this.groupModal.visible = false
+    this.resetModalPosition()
+    this.cdr.detectChanges()
+  }
+
+  onModalDragStart(ev: MouseEvent): void {
+    if (ev.button !== 0) return
+    const target = ev.target as HTMLElement | null
+    if (target && target.closest('button, input, select, textarea, a')) return
+    const titleEl = ev.currentTarget as HTMLElement | null
+    const modalEl = titleEl?.closest('.ch-modal') as HTMLElement | null
+    if (!modalEl) return
+
+    ev.preventDefault()
+    const rect = modalEl.getBoundingClientRect()
+    this.isDraggingModal = true
+    this.modalDragStartMouseX = ev.clientX
+    this.modalDragStartMouseY = ev.clientY
+    this.modalDragOriginOffsetX = this.modalOffset.x
+    this.modalDragOriginOffsetY = this.modalOffset.y
+    this.modalDragBaseLeft = rect.left - this.modalOffset.x
+    this.modalDragBaseTop = rect.top - this.modalOffset.y
+    this.modalDragWidth = rect.width
+    this.modalDragHeight = rect.height
+
+    document.addEventListener('mousemove', this.boundModalDragMove)
+    document.addEventListener('mouseup', this.boundModalDragUp)
+  }
+
+  private onModalDragMove(ev: MouseEvent): void {
+    if (!this.isDraggingModal) return
+    const rawX = this.modalDragOriginOffsetX + (ev.clientX - this.modalDragStartMouseX)
+    const rawY = this.modalDragOriginOffsetY + (ev.clientY - this.modalDragStartMouseY)
+
+    const margin = 8
+    const minLeft = margin
+    const maxLeft = Math.max(margin, window.innerWidth - this.modalDragWidth - margin)
+    const clampedLeft = Math.max(minLeft, Math.min(maxLeft, this.modalDragBaseLeft + rawX))
+
+    const minTop = margin
+    const maxTop = Math.max(margin, window.innerHeight - Math.min(this.modalDragHeight, 64) - margin)
+    const clampedTop = Math.max(minTop, Math.min(maxTop, this.modalDragBaseTop + rawY))
+
+    this.modalOffset = {
+      x: Math.round(clampedLeft - this.modalDragBaseLeft),
+      y: Math.round(clampedTop - this.modalDragBaseTop),
+    }
+    this.cdr.detectChanges()
+  }
+
+  private onModalDragEnd(): void {
+    if (!this.isDraggingModal) return
+    this.isDraggingModal = false
+    document.removeEventListener('mousemove', this.boundModalDragMove)
+    document.removeEventListener('mouseup', this.boundModalDragUp)
+    this.cdr.detectChanges()
   }
 
   get filteredHistory(): string[] {
@@ -1117,6 +1291,7 @@ export class CommandBarComponent implements OnInit, OnDestroy {
     this.confirmModal.visible = false
     this.editModal.visible = false
     this.groupModal.visible = false
+    this.resetModalPosition()
     this.cdr.detectChanges()
   }
 
@@ -1230,6 +1405,7 @@ export class CommandBarComponent implements OnInit, OnDestroy {
     }
 
     if (target !== 'current' && targetCount > 1 && this.hub.store.confirmOnBroadcast) {
+      this.resetModalPosition()
       this.confirmModal = {
         visible: true,
         label: '',
@@ -1396,6 +1572,7 @@ export class CommandBarComponent implements OnInit, OnDestroy {
     if (vars.length > 0) {
       const values: Record<string, string> = {}
       vars.forEach(v => (values[v.name] = v.defaultValue))
+      this.resetModalPosition()
       this.varModal = { visible: true, cmd, target, vars, values }
       this.cdr.detectChanges()
       return
@@ -1420,6 +1597,7 @@ export class CommandBarComponent implements OnInit, OnDestroy {
     const targetCount = this.hub.getTargetTerminals(target).length
     const needConfirm = cmd.confirm || (target !== 'current' && targetCount > 1 && this.hub.store.confirmOnBroadcast)
     if (needConfirm) {
+      this.resetModalPosition()
       this.confirmModal = {
         visible: true,
         label: cmd.name,
@@ -1488,6 +1666,7 @@ export class CommandBarComponent implements OnInit, OnDestroy {
         description: undefined,
       }
     }
+    this.resetModalPosition()
     this.editModal.visible = true
     this.cdr.detectChanges()
   }
@@ -1519,6 +1698,7 @@ export class CommandBarComponent implements OnInit, OnDestroy {
   }
 
   openAddGroupModal(): void {
+    this.resetModalPosition()
     this.groupModal = { visible: true, name: '', matchPattern: '' }
     this.cdr.detectChanges()
   }

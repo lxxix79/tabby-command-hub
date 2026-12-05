@@ -2,7 +2,7 @@ import { ChangeDetectorRef, Component, Injectable, OnDestroy, OnInit } from '@an
 import { Subscription } from 'rxjs'
 import { NotificationsService } from 'tabby-core'
 import { SettingsTabProvider } from 'tabby-settings'
-import { COLOR_PRESETS, CommandGroup, ImportFormat, ImportedGroup } from '../models'
+import { COLOR_PRESETS, CommandGroup, CommandItem, ImportFormat, ImportedGroup } from '../models'
 import {
   decodeFileBuffer,
   exportToCsv,
@@ -12,488 +12,1020 @@ import {
 } from '../parsers'
 import { CommandHubService } from '../services/commandHub.service'
 
+type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
+
 @Component({
   selector: 'tabby-command-hub-settings',
   template: `
     <div class="chs-root">
       <div class="chs-header">
-        <h3 style="margin: 0">Command Hub</h3>
-        <div class="chs-segmented">
-          <button [class.active]="hub.store.language === 'zh'" (click)="hub.setLanguage('zh')">中文</button>
-          <button [class.active]="hub.store.language === 'en'" (click)="hub.setLanguage('en')">English</button>
+        <div class="chs-title-wrap">
+          <h3 class="chs-title">Command Hub</h3>
+          <span class="chs-subtitle">{{ hub.store.groups.length }} · {{ totalCommandCount }}</span>
+        </div>
+        <div class="chs-seg">
+          <button type="button" [class.active]="hub.store.language === 'zh'" (click)="hub.setLanguage('zh')">中文</button>
+          <button type="button" [class.active]="hub.store.language === 'en'" (click)="hub.setLanguage('en')">English</button>
         </div>
       </div>
 
-      <div class="chs-segmented chs-tabs">
-        <button [class.active]="activeTab === 'manage'" (click)="activeTab = 'manage'">{{ hub.t('tabManage') }}</button>
-        <button [class.active]="activeTab === 'import'" (click)="activeTab = 'import'">{{ hub.t('tabImport') }}</button>
-        <button [class.active]="activeTab === 'general'" (click)="activeTab = 'general'">{{ hub.t('tabGeneral') }}</button>
-      </div>
+      <div class="chs-shell">
+        <nav class="chs-nav">
+          <button type="button" class="chs-nav-btn" [class.active]="section === 'manage'" (click)="section = 'manage'">
+            <span>{{ hub.t('tabManage') }}</span>
+            <span class="chs-nav-badge">{{ totalCommandCount }}</span>
+          </button>
+          <button type="button" class="chs-nav-btn" [class.active]="section === 'display'" (click)="section = 'display'">
+            <span>{{ hub.t('navDisplay') }}</span>
+          </button>
+          <button type="button" class="chs-nav-btn" [class.active]="section === 'execution'" (click)="section = 'execution'">
+            <span>{{ hub.t('navExecution') }}</span>
+          </button>
+          <button type="button" class="chs-nav-btn" [class.active]="section === 'import'" (click)="section = 'import'">
+            <span>{{ hub.t('tabImport') }}</span>
+          </button>
+        </nav>
 
-      <div *ngIf="activeTab === 'manage'" class="chs-manage-grid">
-        <div class="chs-col-left">
-          <div class="chs-sec-head">
-            <strong>{{ hub.t('secGroups') }}</strong>
-            <button class="chs-glass-btn primary" (click)="addNewGroup()">{{ hub.t('btnNew') }}</button>
-          </div>
-          <div
-            *ngFor="let g of hub.store.groups; let gi = index"
-            class="chs-group-card"
-            [class.active]="selectedGroup?.id === g.id"
-            (click)="selectGroup(g)"
-          >
-            <div class="chs-group-card-top">
-              <span class="chs-group-name">{{ g.name }} ({{ g.commands.length }})</span>
-              <div class="chs-mini-ops" (click)="$event.stopPropagation()">
-                <button class="chs-mini-btn" [disabled]="gi === 0" (click)="hub.reorderGroups(gi, gi - 1)">↑</button>
-                <button class="chs-mini-btn" [disabled]="gi === hub.store.groups.length - 1" (click)="hub.reorderGroups(gi, gi + 1)">↓</button>
-                <button class="chs-mini-btn danger" (click)="removeGroup(g)">×</button>
-              </div>
-            </div>
-            <div class="chs-match-hint" *ngIf="g.matchPattern">{{ hub.t('autoMatchPrefix') }}: {{ g.matchPattern }}</div>
-          </div>
-        </div>
-
-        <div class="chs-col-right" *ngIf="selectedGroup">
-          <div class="chs-group-meta">
-            <div class="chs-field flex-1">
-              <label>{{ hub.t('fieldGroupName') }}</label>
-              <input class="chs-input" [(ngModel)]="selectedGroup.name" (ngModelChange)="hub.save()" />
-            </div>
-            <div class="chs-field flex-1">
-              <label>{{ hub.t('fieldMatchPattern') }}</label>
-              <input
-                class="chs-input"
-                [(ngModel)]="selectedGroup.matchPattern"
-                [placeholder]="hub.t('fieldMatchPatternPh')"
-                (ngModelChange)="hub.save()"
-              />
-            </div>
-          </div>
-
-          <div class="chs-sec-head" style="margin-top: 14px">
-            <strong>{{ hub.t('secCmdList') }}</strong>
-            <button class="chs-glass-btn" (click)="addEmptyCommand()">{{ hub.t('btnAddCmd') }}</button>
-          </div>
-
-          <div class="chs-cmd-list">
-            <div
-              *ngFor="let c of selectedGroup.commands; let ci = index"
-              class="chs-cmd-row"
-              draggable="true"
-              (dragstart)="dragIdx = ci"
-              (dragover)="$event.preventDefault()"
-              (drop)="onDropCmd(ci)"
-            >
-              <span class="chs-drag-handle">⋮⋮</span>
-              <input
-                class="chs-input chs-w-name"
-                [(ngModel)]="c.name"
-                [placeholder]="hub.t('fieldBtnName')"
-                (ngModelChange)="hub.save()"
-              />
-              <textarea
-                rows="1"
-                class="chs-input chs-w-cmd"
-                [(ngModel)]="c.command"
-                [placeholder]="hub.t('colCmdPlaceholder')"
-                (ngModelChange)="hub.save()"
-              ></textarea>
-              <select class="chs-input chs-w-color" [(ngModel)]="c.color" (ngModelChange)="hub.save()">
-                <option *ngFor="let p of colorPresets" [value]="p.value">{{ hub.t(p.labelKey) }}</option>
-              </select>
-              <label class="chs-inline-check" [title]="hub.t('fieldAutoEnter')">
-                <input type="checkbox" [(ngModel)]="c.appendNewline" (ngModelChange)="hub.save()" /> ↵
-              </label>
-              <label class="chs-inline-check" [title]="hub.t('fieldConfirm')">
-                <input type="checkbox" [(ngModel)]="c.confirm" (ngModelChange)="hub.save()" /> !
-              </label>
-              <button class="chs-mini-btn danger" (click)="hub.deleteCommand(selectedGroup.id, c.id)">{{ hub.t('btnDeleteShort') }}</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div *ngIf="activeTab === 'import'" class="chs-import-panel">
-        <div class="chs-card">
-          <h5>{{ hub.t('importHeading') }}</h5>
-          <p class="chs-desc">{{ hub.t('importDesc') }}</p>
-
-          <div class="chs-import-controls">
-            <select class="chs-input" style="width: 260px" [(ngModel)]="importFormat">
-              <option value="auto">{{ hub.t('formatAuto') }}</option>
-              <option value="xshell">{{ hub.t('formatXshell') }}</option>
-              <option value="mobaxterm">{{ hub.t('formatMoba') }}</option>
-              <option value="securecrt">{{ hub.t('formatCRT') }}</option>
-              <option value="json">{{ hub.t('formatJson') }}</option>
-              <option value="csv">{{ hub.t('formatCsv') }}</option>
-            </select>
-
-            <label class="chs-glass-btn primary" style="cursor: pointer; margin: 0">
-              {{ hub.t('btnPickFile') }}
-              <input type="file" hidden (change)="onFileSelected($event)" />
-            </label>
-
-            <button class="chs-glass-btn" (click)="loadFromQuickCmds()">
-              {{ hub.t('btnReadQuickCmds') }}
-            </button>
-          </div>
-
-          <div class="chs-paste-area">
-            <textarea
-              rows="4"
-              class="chs-input"
-              style="width: 100%"
-              [(ngModel)]="pasteText"
-              [placeholder]="hub.t('pastePlaceholder')"
-            ></textarea>
-            <button class="chs-glass-btn" style="margin-top: 8px" (click)="parsePastedText()" [disabled]="!pasteText.trim()">
-              {{ hub.t('btnParsePaste') }}
-            </button>
-          </div>
-
-          <div class="chs-preview-section" *ngIf="previewGroups.length > 0">
-            <div class="chs-preview-head">
-              <strong>{{ hub.t('previewCount', { count: getSelectedImportCount() }) }}</strong>
-              <div class="chs-preview-actions">
-                <span>{{ hub.t('importInto') }}</span>
-                <select class="chs-input" style="width: 200px" [(ngModel)]="importTargetGroupId">
-                  <option value="keep">{{ hub.t('keepOrigGroup') }}</option>
-                  <option *ngFor="let g of hub.store.groups" [value]="g.id">
-                    {{ hub.t('mergeIntoGroup', { name: g.name }) }}
-                  </option>
-                </select>
-                <button class="chs-glass-btn primary" (click)="confirmImport()" [disabled]="getSelectedImportCount() === 0">
-                  {{ hub.t('btnConfirmImport') }}
+        <div class="chs-workspace">
+          <ng-container *ngIf="section === 'manage'">
+            <div class="chs-card chs-group-strip-card">
+              <div class="chs-group-pills">
+                <button
+                  type="button"
+                  *ngFor="let g of hub.store.groups"
+                  class="chs-group-pill"
+                  [class.active]="selectedGroup?.id === g.id"
+                  (click)="selectGroup(g)"
+                >
+                  <span>{{ g.name }}</span>
+                  <span class="chs-pill-count">{{ g.commands.length }}</span>
                 </button>
-                <button class="chs-glass-btn" (click)="previewGroups = []">{{ hub.t('btnClear') }}</button>
+                <button type="button" class="chs-group-pill chs-group-add" (click)="addNewGroup()">
+                  {{ hub.t('btnNew') }}
+                </button>
               </div>
             </div>
 
-            <div class="chs-preview-group" *ngFor="let pg of previewGroups">
-              <div class="chs-preview-group-title">
-                <label class="chs-inline-check">
-                  <input type="checkbox" [(ngModel)]="pg.selected" (ngModelChange)="toggleGroupSelect(pg)" />
-                  <strong>{{ pg.name }}</strong> ({{ pg.commands.length }})
+            <ng-container *ngIf="selectedGroup">
+              <div class="chs-card">
+                <div class="chs-card-head">
+                  <span class="chs-card-title">{{ hub.t('secGroupSettings') }}</span>
+                  <div class="chs-inline-actions">
+                    <button
+                      type="button"
+                      class="chs-btn chs-btn-sm"
+                      [disabled]="selectedGroupIndex <= 0"
+                      (click)="moveSelectedGroup(-1)"
+                    >← {{ hub.t('btnMoveLeft') }}</button>
+                    <button
+                      type="button"
+                      class="chs-btn chs-btn-sm"
+                      [disabled]="selectedGroupIndex < 0 || selectedGroupIndex >= hub.store.groups.length - 1"
+                      (click)="moveSelectedGroup(1)"
+                    >{{ hub.t('btnMoveRight') }} →</button>
+                    <button
+                      type="button"
+                      class="chs-btn chs-btn-sm chs-btn-danger-ghost"
+                      [disabled]="hub.store.groups.length <= 1"
+                      (click)="removeGroup(selectedGroup)"
+                    >{{ hub.t('btnDeleteGroup') }}</button>
+                  </div>
+                </div>
+
+                <div class="chs-grid-2">
+                  <div class="chs-field">
+                    <label>{{ hub.t('fieldGroupName') }}</label>
+                    <input class="chs-input" [(ngModel)]="selectedGroup.name" (ngModelChange)="hub.save()" />
+                  </div>
+                  <div class="chs-field">
+                    <label>{{ hub.t('fieldMatchPattern') }}</label>
+                    <input
+                      class="chs-input chs-mono"
+                      [(ngModel)]="selectedGroup.matchPattern"
+                      [placeholder]="hub.t('fieldMatchPatternPh')"
+                      (ngModelChange)="hub.save()"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div class="chs-card">
+                <div class="chs-card-head">
+                  <span class="chs-card-title">{{ hub.t('secCmdList') }}</span>
+                  <button type="button" class="chs-btn chs-btn-primary" (click)="addEmptyCommand()">
+                    {{ hub.t('btnAddCmd') }}
+                  </button>
+                </div>
+
+                <div *ngIf="selectedGroup.commands.length === 0" class="chs-empty">
+                  {{ hub.t('emptyCommandsHint') }}
+                </div>
+
+                <div class="chs-cmd-list" *ngIf="selectedGroup.commands.length > 0">
+                  <div
+                    *ngFor="let c of selectedGroup.commands; let ci = index"
+                    class="chs-cmd-card"
+                    [class.drag-over]="dragOverIdx === ci && dragIdx !== null && dragIdx !== ci"
+                    draggable="true"
+                    (dragstart)="onDragStartCmd(ci)"
+                    (dragover)="onDragOverCmd($event, ci)"
+                    (dragleave)="onDragLeaveCmd(ci)"
+                    (drop)="onDropCmd(ci)"
+                    (dragend)="onDragEndCmd()"
+                  >
+                    <div class="chs-cmd-top">
+                      <span class="chs-drag-handle" title="Drag">⋮⋮</span>
+                      <input
+                        class="chs-input chs-cmd-name"
+                        [(ngModel)]="c.name"
+                        [placeholder]="hub.t('fieldBtnName')"
+                        (ngModelChange)="hub.save()"
+                      />
+
+                      <div class="chs-swatches">
+                        <button
+                          type="button"
+                          *ngFor="let p of colorPresets"
+                          class="chs-swatch"
+                          [class.active]="(c.color || '') === p.value"
+                          [style.background]="p.value || '#525c70'"
+                          [title]="hub.t(p.labelKey)"
+                          (click)="setCommandColor(c, p.value)"
+                        ></button>
+                      </div>
+
+                      <div class="chs-cmd-flags">
+                        <button
+                          type="button"
+                          class="chs-flag-pill"
+                          [class.active]="c.appendNewline"
+                          [title]="hub.t('fieldAutoEnter')"
+                          (click)="toggleCommandFlag(c, 'appendNewline')"
+                        >↵ {{ hub.t('pillAutoEnter') }}</button>
+
+                        <button
+                          type="button"
+                          class="chs-flag-pill warn"
+                          [class.active]="c.confirm"
+                          [title]="hub.t('fieldConfirm')"
+                          (click)="toggleCommandFlag(c, 'confirm')"
+                        >! {{ hub.t('pillConfirm') }}</button>
+
+                        <div class="chs-delay-chip" [title]="hub.t('fieldLineDelay')">
+                          <input
+                            type="number"
+                            min="0"
+                            step="50"
+                            class="chs-delay-input"
+                            [ngModel]="c.lineDelayMs ?? hub.store.defaultLineDelayMs"
+                            (ngModelChange)="setCommandDelay(c, $event)"
+                          />
+                          <span>{{ hub.t('pillDelayUnit') }}</span>
+                        </div>
+                      </div>
+
+                      <div class="chs-cmd-ops">
+                        <button
+                          type="button"
+                          class="chs-icon-btn"
+                          [title]="hub.t('btnDuplicateShort')"
+                          (click)="hub.duplicateCommand(selectedGroup.id, c.id)"
+                        >⧉</button>
+                        <button
+                          type="button"
+                          class="chs-icon-btn danger"
+                          [title]="hub.t('btnDeleteShort')"
+                          (click)="hub.deleteCommand(selectedGroup.id, c.id)"
+                        >✕</button>
+                      </div>
+                    </div>
+
+                    <textarea
+                      rows="2"
+                      class="chs-input chs-mono chs-cmd-textarea"
+                      [(ngModel)]="c.command"
+                      [placeholder]="hub.t('colCmdPlaceholder')"
+                      (ngModelChange)="hub.save()"
+                      spellcheck="false"
+                    ></textarea>
+                  </div>
+                </div>
+              </div>
+            </ng-container>
+          </ng-container>
+
+          <ng-container *ngIf="section === 'display'">
+            <div class="chs-card">
+              <div class="chs-setting-item">
+                <div>
+                  <div class="chs-setting-title">{{ hub.t('setEnabled') }}</div>
+                  <div class="chs-desc">{{ hub.t('setEnabledDesc') }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="chs-switch"
+                  [class.on]="hub.store.enabled"
+                  (click)="hub.store.enabled = !hub.store.enabled; hub.save()"
+                ><span class="chs-switch-knob"></span></button>
+              </div>
+
+              <div class="chs-setting-item">
+                <div>
+                  <div class="chs-setting-title">{{ hub.t('setShowInputBar') }}</div>
+                  <div class="chs-desc">{{ hub.t('setShowInputBarDesc') }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="chs-switch"
+                  [class.on]="hub.store.showInputBar"
+                  (click)="hub.store.showInputBar = !hub.store.showInputBar; hub.save()"
+                ><span class="chs-switch-knob"></span></button>
+              </div>
+
+              <div class="chs-setting-item last">
+                <div>
+                  <div class="chs-setting-title">{{ hub.t('setCompact') }}</div>
+                  <div class="chs-desc">{{ hub.t('setCompactDesc') }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="chs-switch"
+                  [class.on]="hub.store.compactMode"
+                  (click)="hub.store.compactMode = !hub.store.compactMode; hub.save()"
+                ><span class="chs-switch-knob"></span></button>
+              </div>
+            </div>
+
+            <div class="chs-card">
+              <div class="chs-setting-item last">
+                <div>
+                  <div class="chs-setting-title">{{ hub.t('setMaxHistory') }}</div>
+                  <div class="chs-desc">{{ hub.t('setMaxHistoryDesc') }}</div>
+                </div>
+                <div class="chs-control-group">
+                  <div class="chs-quick-pills">
+                    <button
+                      type="button"
+                      *ngFor="let n of [50, 100, 200, 500]"
+                      class="chs-quick-pill"
+                      [class.active]="hub.store.maxHistorySize === n"
+                      (click)="hub.store.maxHistorySize = n; hub.save()"
+                    >{{ n }}</button>
+                  </div>
+                  <input
+                    type="number"
+                    min="10"
+                    max="500"
+                    step="10"
+                    class="chs-input chs-num-input"
+                    [(ngModel)]="hub.store.maxHistorySize"
+                    (ngModelChange)="hub.save()"
+                  />
+                  <button type="button" class="chs-btn chs-btn-danger-ghost" (click)="hub.clearHistory()">
+                    {{ hub.t('btnClearHistory') }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </ng-container>
+
+          <ng-container *ngIf="section === 'execution'">
+            <div class="chs-card">
+              <div class="chs-setting-item">
+                <div>
+                  <div class="chs-setting-title">{{ hub.t('setAutoSwitch') }}</div>
+                  <div class="chs-desc">{{ hub.t('setAutoSwitchDesc') }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="chs-switch"
+                  [class.on]="hub.store.autoSwitchGroup"
+                  (click)="hub.store.autoSwitchGroup = !hub.store.autoSwitchGroup; hub.save()"
+                ><span class="chs-switch-knob"></span></button>
+              </div>
+
+              <div class="chs-setting-item last">
+                <div>
+                  <div class="chs-setting-title">{{ hub.t('setConfirmBroadcast') }}</div>
+                  <div class="chs-desc">{{ hub.t('setConfirmBroadcastDesc') }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="chs-switch"
+                  [class.on]="hub.store.confirmOnBroadcast"
+                  (click)="hub.store.confirmOnBroadcast = !hub.store.confirmOnBroadcast; hub.save()"
+                ><span class="chs-switch-knob"></span></button>
+              </div>
+            </div>
+
+            <div class="chs-card">
+              <div class="chs-setting-item last">
+                <div>
+                  <div class="chs-setting-title">{{ hub.t('setLineDelay') }}</div>
+                  <div class="chs-desc">{{ hub.t('setLineDelayDesc') }}</div>
+                </div>
+                <div class="chs-control-group">
+                  <div class="chs-quick-pills">
+                    <button
+                      type="button"
+                      *ngFor="let ms of [0, 50, 120, 300]"
+                      class="chs-quick-pill"
+                      [class.active]="hub.store.defaultLineDelayMs === ms"
+                      (click)="hub.store.defaultLineDelayMs = ms; hub.save()"
+                    >{{ ms }}ms</button>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="50"
+                    class="chs-input chs-num-input"
+                    [(ngModel)]="hub.store.defaultLineDelayMs"
+                    (ngModelChange)="hub.save()"
+                  />
+                </div>
+              </div>
+            </div>
+          </ng-container>
+
+          <ng-container *ngIf="section === 'import'">
+            <div class="chs-card">
+              <div class="chs-card-head">
+                <div>
+                  <div class="chs-card-title">{{ hub.t('importHeading') }}</div>
+                  <div class="chs-desc" style="margin-top: 3px">{{ hub.t('importDesc') }}</div>
+                </div>
+              </div>
+
+              <div class="chs-field" style="margin-bottom: 12px">
+                <label>{{ hub.t('importFormatLabel') }}</label>
+                <div class="chs-seg chs-seg-wrap">
+                  <button type="button" [class.active]="importFormat === 'auto'" (click)="importFormat = 'auto'">{{ hub.t('formatAuto') }}</button>
+                  <button type="button" [class.active]="importFormat === 'xshell'" (click)="importFormat = 'xshell'">{{ hub.t('formatXshell') }}</button>
+                  <button type="button" [class.active]="importFormat === 'mobaxterm'" (click)="importFormat = 'mobaxterm'">{{ hub.t('formatMoba') }}</button>
+                  <button type="button" [class.active]="importFormat === 'securecrt'" (click)="importFormat = 'securecrt'">{{ hub.t('formatCRT') }}</button>
+                  <button type="button" [class.active]="importFormat === 'json'" (click)="importFormat = 'json'">{{ hub.t('formatJson') }}</button>
+                  <button type="button" [class.active]="importFormat === 'csv'" (click)="importFormat = 'csv'">{{ hub.t('formatCsv') }}</button>
+                </div>
+              </div>
+
+              <div class="chs-import-actions">
+                <label class="chs-btn chs-btn-primary" style="cursor: pointer; margin: 0">
+                  {{ hub.t('btnPickFile') }}
+                  <input type="file" hidden (change)="onFileSelected($event)" />
                 </label>
+                <button type="button" class="chs-btn" (click)="loadFromQuickCmds()">
+                  {{ hub.t('btnReadQuickCmds') }}
+                </button>
               </div>
-              <div class="chs-preview-item" *ngFor="let pc of pg.commands">
-                <input type="checkbox" [(ngModel)]="pc.selected" />
-                <span class="chs-pv-name">{{ pc.name }}</span>
-                <code class="chs-pv-cmd">{{ pc.command }}</code>
-                <span class="chs-pv-flag">{{ pc.appendNewline ? hub.t('flagAutoEnter') : hub.t('flagNoEnter') }}</span>
+
+              <div class="chs-paste-box">
+                <textarea
+                  rows="4"
+                  class="chs-input chs-mono"
+                  style="width: 100%; box-sizing: border-box"
+                  [(ngModel)]="pasteText"
+                  [placeholder]="hub.t('pastePlaceholder')"
+                  spellcheck="false"
+                ></textarea>
+                <button
+                  type="button"
+                  class="chs-btn"
+                  style="margin-top: 8px"
+                  (click)="parsePastedText()"
+                  [disabled]="!pasteText.trim()"
+                >{{ hub.t('btnParsePaste') }}</button>
+              </div>
+
+              <div class="chs-preview-section" *ngIf="previewGroups.length > 0">
+                <div class="chs-preview-head">
+                  <strong>{{ hub.t('previewCount', { count: getSelectedImportCount() }) }}</strong>
+                  <div class="chs-preview-actions">
+                    <span class="chs-muted">{{ hub.t('importInto') }}</span>
+                    <select class="chs-input" style="width: 190px" [(ngModel)]="importTargetGroupId">
+                      <option value="keep">{{ hub.t('keepOrigGroup') }}</option>
+                      <option *ngFor="let g of hub.store.groups" [value]="g.id">
+                        {{ hub.t('mergeIntoGroup', { name: g.name }) }}
+                      </option>
+                    </select>
+                    <button
+                      type="button"
+                      class="chs-btn chs-btn-primary"
+                      (click)="confirmImport()"
+                      [disabled]="getSelectedImportCount() === 0"
+                    >{{ hub.t('btnConfirmImport') }}</button>
+                    <button type="button" class="chs-btn" (click)="previewGroups = []">{{ hub.t('btnClear') }}</button>
+                  </div>
+                </div>
+
+                <div class="chs-preview-group" *ngFor="let pg of previewGroups">
+                  <div class="chs-preview-group-title">
+                    <label class="chs-inline-check">
+                      <input type="checkbox" [(ngModel)]="pg.selected" (ngModelChange)="toggleGroupSelect(pg)" />
+                      <strong>{{ pg.name }}</strong>
+                      <span class="chs-muted">({{ pg.commands.length }})</span>
+                    </label>
+                  </div>
+                  <div class="chs-preview-item" *ngFor="let pc of pg.commands">
+                    <input type="checkbox" [(ngModel)]="pc.selected" />
+                    <span class="chs-pv-name">{{ pc.name }}</span>
+                    <code class="chs-pv-cmd">{{ pc.command }}</code>
+                    <span class="chs-pv-flag">{{ pc.appendNewline ? hub.t('flagAutoEnter') : hub.t('flagNoEnter') }}</span>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
 
-        <div class="chs-card" style="margin-top: 14px">
-          <h5>{{ hub.t('exportHeading') }}</h5>
-          <div class="chs-import-controls" style="margin-bottom: 0">
-            <button class="chs-glass-btn" (click)="downloadExport('json')">{{ hub.t('btnExportJson') }}</button>
-            <button class="chs-glass-btn" (click)="downloadExport('csv')">{{ hub.t('btnExportCsv') }}</button>
-          </div>
-        </div>
-      </div>
-
-      <div *ngIf="activeTab === 'general'" class="chs-general">
-        <div class="chs-setting-row">
-          <div>
-            <strong>{{ hub.t('setLanguage') }}</strong>
-            <div class="chs-desc">{{ hub.t('setLanguageDesc') }}</div>
-          </div>
-          <select
-            class="chs-input"
-            style="width: 140px"
-            [ngModel]="hub.store.language"
-            (ngModelChange)="hub.setLanguage($event)"
-          >
-            <option value="zh">简体中文</option>
-            <option value="en">English</option>
-          </select>
-        </div>
-
-        <div class="chs-setting-row">
-          <div>
-            <strong>{{ hub.t('setEnabled') }}</strong>
-            <div class="chs-desc">{{ hub.t('setEnabledDesc') }}</div>
-          </div>
-          <input type="checkbox" [(ngModel)]="hub.store.enabled" (ngModelChange)="hub.save()" />
-        </div>
-
-        <div class="chs-setting-row">
-          <div>
-            <strong>{{ hub.t('setShowInputBar') }}</strong>
-            <div class="chs-desc">{{ hub.t('setShowInputBarDesc') }}</div>
-          </div>
-          <input type="checkbox" [(ngModel)]="hub.store.showInputBar" (ngModelChange)="hub.save()" />
-        </div>
-
-        <div class="chs-setting-row">
-          <div>
-            <strong>{{ hub.t('setCompact') }}</strong>
-            <div class="chs-desc">{{ hub.t('setCompactDesc') }}</div>
-          </div>
-          <input type="checkbox" [(ngModel)]="hub.store.compactMode" (ngModelChange)="hub.save()" />
-        </div>
-
-        <div class="chs-setting-row">
-          <div>
-            <strong>{{ hub.t('setAutoSwitch') }}</strong>
-            <div class="chs-desc">{{ hub.t('setAutoSwitchDesc') }}</div>
-          </div>
-          <input type="checkbox" [(ngModel)]="hub.store.autoSwitchGroup" (ngModelChange)="hub.save()" />
-        </div>
-
-        <div class="chs-setting-row">
-          <div>
-            <strong>{{ hub.t('setConfirmBroadcast') }}</strong>
-            <div class="chs-desc">{{ hub.t('setConfirmBroadcastDesc') }}</div>
-          </div>
-          <input type="checkbox" [(ngModel)]="hub.store.confirmOnBroadcast" (ngModelChange)="hub.save()" />
-        </div>
-
-        <div class="chs-setting-row">
-          <div>
-            <strong>{{ hub.t('setLineDelay') }}</strong>
-            <div class="chs-desc">{{ hub.t('setLineDelayDesc') }}</div>
-          </div>
-          <input
-            type="number"
-            min="0"
-            step="50"
-            class="chs-input"
-            style="width: 100px"
-            [(ngModel)]="hub.store.defaultLineDelayMs"
-            (ngModelChange)="hub.save()"
-          />
-        </div>
-
-        <div class="chs-setting-row">
-          <div>
-            <strong>{{ hub.t('setMaxHistory') }}</strong>
-            <div class="chs-desc">{{ hub.t('setMaxHistoryDesc') }}</div>
-          </div>
-          <div style="display: flex; align-items: center; gap: 8px">
-            <input
-              type="number"
-              min="10"
-              max="500"
-              step="10"
-              class="chs-input"
-              style="width: 90px"
-              [(ngModel)]="hub.store.maxHistorySize"
-              (ngModelChange)="hub.save()"
-            />
-            <button class="chs-glass-btn danger" (click)="hub.clearHistory()">
-              {{ hub.t('btnClearHistory') }}
-            </button>
-          </div>
+            <div class="chs-card">
+              <div class="chs-card-head" style="margin-bottom: 10px">
+                <span class="chs-card-title">{{ hub.t('exportHeading') }}</span>
+              </div>
+              <div class="chs-import-actions" style="margin-bottom: 0">
+                <button type="button" class="chs-btn" (click)="downloadExport('json')">{{ hub.t('btnExportJson') }}</button>
+                <button type="button" class="chs-btn" (click)="downloadExport('csv')">{{ hub.t('btnExportCsv') }}</button>
+              </div>
+            </div>
+          </ng-container>
         </div>
       </div>
     </div>
   `,
   styles: [`
     .chs-root {
-      padding: 4px 0;
+      padding: 4px 0 24px;
+      color: var(--theme-fg, #e6edf3);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
     }
+
     .chs-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 14px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--bs-border-color, #2a303c);
+    }
+    .chs-title-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .chs-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .chs-subtitle {
+      font-size: 11.5px;
+      color: #8b95a5;
+      background: #20252f;
+      border: 1px solid #2e3543;
+      border-radius: 999px;
+      padding: 1px 8px;
     }
 
-    .chs-segmented {
-      display: inline-flex;
-      padding: 3px;
-      border-radius: 10px;
-      background: rgba(0, 0, 0, 0.28);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      gap: 2px;
+    .chs-shell {
+      display: flex;
+      gap: 18px;
+      align-items: flex-start;
     }
-    .chs-segmented button {
+
+    .chs-nav {
+      width: 174px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      position: sticky;
+      top: 0;
+    }
+    .chs-nav-btn {
       border: 1px solid transparent;
       background: transparent;
-      color: rgba(255, 255, 255, 0.68);
-      padding: 5px 14px;
-      border-radius: 7.5px;
+      color: #9aa4b2;
+      text-align: left;
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .chs-nav-btn:hover {
+      background: #20252f;
+      color: #f0f4f8;
+    }
+    .chs-nav-btn.active {
+      background: var(--bs-primary, #3b82f6);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .chs-nav-badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      color: inherit;
+    }
+
+    .chs-workspace {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .chs-card {
+      padding: 15px 16px;
+      border: 1px solid var(--bs-border-color, #2a303c);
+      border-radius: 10px;
+      background: var(--theme-bg-more, #1a1e26);
+    }
+    .chs-group-strip-card {
+      padding: 10px 12px;
+    }
+    .chs-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .chs-card-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f0f4f8;
+    }
+
+    .chs-group-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .chs-group-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 7px;
+      border: 1px solid #2f3644;
+      background: #222731;
+      color: #c9d1d9;
       font-size: 12.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
     }
-    .chs-segmented button:hover { color: rgba(255, 255, 255, 0.92); }
-    .chs-segmented button.active {
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.1) 100%);
-      border-color: rgba(255, 255, 255, 0.18);
+    .chs-group-pill:hover {
+      background: #2a303e;
+      color: #ffffff;
+    }
+    .chs-group-pill.active {
+      background: var(--bs-primary, #3b82f6);
+      border-color: var(--bs-primary, #3b82f6);
       color: #ffffff;
       font-weight: 600;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 4px rgba(0, 0, 0, 0.28);
     }
-    .chs-tabs { margin-bottom: 16px; }
+    .chs-pill-count {
+      font-size: 11px;
+      opacity: 0.75;
+    }
+    .chs-group-add {
+      border-style: dashed;
+      border-color: rgba(59, 130, 246, 0.5);
+      background: transparent;
+      color: #60a5fa;
+    }
+    .chs-group-add:hover {
+      background: rgba(59, 130, 246, 0.12);
+      border-color: #60a5fa;
+      color: #93c5fd;
+    }
 
-    .chs-glass-btn {
+    .chs-seg {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 8px;
+      background: #11141a;
+      border: 1px solid #2b313f;
+      gap: 2px;
+    }
+    .chs-seg-wrap {
+      flex-wrap: wrap;
+    }
+    .chs-seg button {
+      border: none;
+      background: transparent;
+      color: #8c96a6;
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .chs-seg button:hover { color: #f0f4f8; }
+    .chs-seg button.active {
+      background: var(--bs-primary, #3b82f6);
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .chs-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 6px 13px;
-      border-radius: 9px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.05) 100%);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-      color: rgba(255, 255, 255, 0.92);
-      font-size: 12.5px;
+      gap: 5px;
+      padding: 6px 12px;
+      border-radius: 7px;
+      border: 1px solid #343c4c;
+      background: #232833;
+      color: #e6edf3;
+      font-size: 12px;
       font-weight: 500;
       cursor: pointer;
-      transition: transform 0.12s ease, filter 0.12s ease;
+      transition: background 0.12s ease, border-color 0.12s ease;
     }
-    .chs-glass-btn:hover { filter: brightness(1.12); }
-    .chs-glass-btn:active { transform: scale(0.96); }
-    .chs-glass-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-    .chs-glass-btn.primary {
-      background: linear-gradient(180deg, #0a84ff 0%, #006ae0 100%);
-      border-color: rgba(100, 181, 255, 0.45);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 8px rgba(10, 132, 255, 0.28);
-      color: #fff;
+    .chs-btn:hover { background: #2c3342; border-color: #454f63; }
+    .chs-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+    .chs-btn-sm { padding: 4px 9px; font-size: 11.5px; }
+    .chs-btn-primary {
+      background: var(--bs-primary, #3b82f6);
+      border-color: var(--bs-primary, #3b82f6);
+      color: #ffffff;
       font-weight: 600;
     }
-    .chs-glass-btn.danger {
-      background: linear-gradient(180deg, rgba(255, 69, 58, 0.26) 0%, rgba(255, 69, 58, 0.12) 100%);
-      border-color: rgba(255, 69, 58, 0.45);
-      color: #ff7970;
+    .chs-btn-primary:hover { background: #2563eb; border-color: #2563eb; }
+    .chs-btn-danger-ghost {
+      background: transparent;
+      border-color: rgba(239, 68, 68, 0.38);
+      color: #f87171;
+    }
+    .chs-btn-danger-ghost:hover {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: #ef4444;
+      color: #fca5a5;
+    }
+
+    .chs-inline-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .chs-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .chs-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .chs-field label {
+      font-size: 11.5px;
+      color: #8b95a5;
+      margin: 0;
     }
 
     .chs-input {
-      background: rgba(0, 0, 0, 0.32);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 9px;
-      color: inherit;
+      background: #101319;
+      border: 1px solid #2e3543;
+      border-radius: 7px;
+      color: #f0f4f8;
       padding: 6px 10px;
       font-size: 12.5px;
       outline: none;
+      color-scheme: dark;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
     }
     .chs-input:focus {
-      border-color: rgba(10, 132, 255, 0.7);
-      box-shadow: 0 0 0 2.5px rgba(10, 132, 255, 0.2);
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+    }
+    .chs-mono {
+      font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
-    .chs-manage-grid { display: flex; gap: 16px; align-items: flex-start; }
-    .chs-col-left { width: 245px; flex-shrink: 0; }
-    .chs-col-right { flex: 1; min-width: 0; }
-    .chs-sec-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-
-    .chs-group-card {
-      padding: 9px 11px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.04);
-      border-radius: 11px;
-      margin-bottom: 7px;
-      cursor: pointer;
-      transition: all 0.14s ease;
+    .chs-empty {
+      padding: 20px 12px;
+      text-align: center;
+      font-size: 12px;
+      color: #7d8798;
+      border: 1px dashed #2e3543;
+      border-radius: 8px;
     }
-    .chs-group-card.active {
-      border-color: rgba(10, 132, 255, 0.55);
-      background: rgba(10, 132, 255, 0.18);
-      box-shadow: inset 0 1px 0 rgba(147, 197, 253, 0.28);
+
+    .chs-cmd-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
-    .chs-group-card-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
-    .chs-group-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .chs-match-hint { font-size: 11px; opacity: 0.65; margin-top: 3px; font-family: ui-monospace, monospace; }
-
-    .chs-mini-ops { display: flex; gap: 3px; }
-    .chs-mini-btn {
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      background: rgba(255, 255, 255, 0.08);
-      color: inherit;
-      padding: 2px 7px;
-      border-radius: 6px;
-      font-size: 11px;
-      cursor: pointer;
+    .chs-cmd-card {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 11px;
+      border: 1px solid #2b313f;
+      border-radius: 8px;
+      background: #151820;
+      transition: border-color 0.12s ease;
     }
-    .chs-mini-btn.danger { color: #ff6961; }
-    .chs-mini-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-
-    .chs-group-meta { display: flex; gap: 10px; }
-    .chs-field { display: flex; flex-direction: column; gap: 5px; }
-    .chs-field label { font-size: 11.5px; opacity: 0.72; margin: 0; }
-    .flex-1 { flex: 1; }
-
-    .chs-cmd-list { display: flex; flex-direction: column; gap: 7px; }
-    .chs-cmd-row {
+    .chs-cmd-card.drag-over {
+      border-color: #3b82f6;
+    }
+    .chs-cmd-top {
       display: flex;
       align-items: center;
-      gap: 7px;
-      padding: 7px 9px;
-      border: 1px solid rgba(255, 255, 255, 0.11);
-      border-radius: 11px;
-      background: rgba(255, 255, 255, 0.035);
+      gap: 8px;
+      flex-wrap: wrap;
     }
-    .chs-drag-handle { cursor: grab; opacity: 0.48; padding: 0 3px; }
-    .chs-w-name { width: 120px; flex-shrink: 0; }
-    .chs-w-cmd { flex: 1; font-family: "SF Mono", ui-monospace, monospace; }
-    .chs-w-color { width: 84px; flex-shrink: 0; }
-    .chs-inline-check { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 12px; white-space: nowrap; cursor: pointer; }
-
-    .chs-card {
-      padding: 16px;
-      border: 1px solid rgba(255, 255, 255, 0.13);
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.035);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    .chs-drag-handle {
+      cursor: grab;
+      color: #6b7688;
+      padding: 0 2px;
+      user-select: none;
     }
-    .chs-desc { font-size: 12px; opacity: 0.7; margin-bottom: 10px; }
-    .chs-import-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+    .chs-cmd-name {
+      width: 148px;
+      flex-shrink: 0;
+      font-weight: 500;
+    }
 
+    .chs-swatches {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 7px;
+      border-radius: 7px;
+      background: #101319;
+      border: 1px solid #282f3c;
+    }
+    .chs-swatch {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+      opacity: 0.72;
+      transition: transform 0.1s ease, opacity 0.1s ease;
+    }
+    .chs-swatch:hover { opacity: 1; transform: scale(1.1); }
+    .chs-swatch.active {
+      opacity: 1;
+      outline: 2px solid #ffffff;
+      outline-offset: 1px;
+    }
+
+    .chs-cmd-flags {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .chs-flag-pill {
+      border: 1px solid #2f3644;
+      background: #1d222c;
+      color: #8c96a6;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .chs-flag-pill:hover { color: #e6edf3; border-color: #444e62; }
+    .chs-flag-pill.active {
+      background: rgba(59, 130, 246, 0.16);
+      border-color: rgba(59, 130, 246, 0.5);
+      color: #60a5fa;
+    }
+    .chs-flag-pill.warn.active {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #f87171;
+    }
+
+    .chs-delay-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #101319;
+      border: 1px solid #2c3340;
+      font-size: 11px;
+      color: #8b95a5;
+    }
+    .chs-delay-input {
+      width: 48px;
+      border: none;
+      background: transparent;
+      color: #f0f4f8;
+      font-size: 11.5px;
+      outline: none;
+      text-align: right;
+    }
+
+    .chs-cmd-ops {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .chs-icon-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid #2e3543;
+      background: #1e232d;
+      color: #a0aab8;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .chs-icon-btn:hover { background: #2a303e; color: #ffffff; }
+    .chs-icon-btn.danger:hover {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #f87171;
+    }
+
+    .chs-cmd-textarea {
+      width: 100%;
+      box-sizing: border-box;
+      resize: vertical;
+      line-height: 1.45;
+      font-size: 12px;
+    }
+
+    .chs-setting-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding: 12px 0;
+      border-bottom: 1px solid #262c38;
+    }
+    .chs-setting-item:first-child { padding-top: 2px; }
+    .chs-setting-item.last { border-bottom: none; padding-bottom: 2px; }
+    .chs-setting-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: #f0f4f8;
+    }
+    .chs-desc {
+      font-size: 11.5px;
+      color: #8b95a5;
+      margin-top: 2px;
+    }
+    .chs-muted { color: #8b95a5; font-size: 12px; }
+
+    .chs-switch {
+      position: relative;
+      width: 40px;
+      height: 22px;
+      border-radius: 999px;
+      border: 1px solid #353d4e;
+      background: #252b36;
+      padding: 0;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .chs-switch.on {
+      background: var(--bs-primary, #3b82f6);
+      border-color: var(--bs-primary, #3b82f6);
+    }
+    .chs-switch-knob {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 0.15s ease;
+    }
+    .chs-switch.on .chs-switch-knob {
+      transform: translateX(18px);
+    }
+
+    .chs-control-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .chs-quick-pills {
+      display: inline-flex;
+      gap: 4px;
+    }
+    .chs-quick-pill {
+      border: 1px solid #2f3644;
+      background: #14171e;
+      color: #9aa4b2;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .chs-quick-pill:hover { color: #f0f4f8; border-color: #465066; }
+    .chs-quick-pill.active {
+      background: var(--bs-primary, #3b82f6);
+      border-color: var(--bs-primary, #3b82f6);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .chs-num-input {
+      width: 78px;
+      text-align: center;
+    }
+
+    .chs-import-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .chs-paste-box {
+      margin-top: 4px;
+    }
     .chs-preview-section {
       margin-top: 14px;
-      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      border-top: 1px solid #29303d;
       padding-top: 12px;
     }
-    .chs-preview-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-    .chs-preview-actions { display: flex; align-items: center; gap: 8px; }
+    .chs-preview-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .chs-preview-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
     .chs-preview-group {
-      border: 1px solid rgba(255, 255, 255, 0.11);
-      border-radius: 11px;
+      border: 1px solid #2c3340;
+      border-radius: 8px;
       margin-bottom: 8px;
       overflow: hidden;
+      background: #14171e;
     }
     .chs-preview-group-title {
       padding: 7px 11px;
-      background: rgba(255, 255, 255, 0.05);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      background: #1b2029;
+      border-bottom: 1px solid #29303d;
+    }
+    .chs-inline-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      font-size: 12px;
+      cursor: pointer;
     }
     .chs-preview-item {
       display: flex;
       align-items: center;
       gap: 10px;
       padding: 6px 11px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      border-bottom: 1px solid #222732;
       font-size: 12px;
     }
-    .chs-pv-name { width: 140px; font-weight: 500; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .chs-pv-cmd { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; font-family: "SF Mono", ui-monospace, monospace; }
-    .chs-pv-flag { font-size: 11px; opacity: 0.6; flex-shrink: 0; }
-
-    .chs-general { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
-    .chs-setting-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px;
-      padding: 12px 14px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.035);
-    }
+    .chs-preview-item:last-child { border-bottom: none; }
+    .chs-pv-name { width: 136px; font-weight: 500; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chs-pv-cmd { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9ec5fe; font-family: "SF Mono", ui-monospace, monospace; }
+    .chs-pv-flag { font-size: 11px; color: #8b95a5; flex-shrink: 0; }
   `],
 })
 export class CommandHubSettingsTabComponent implements OnInit, OnDestroy {
-  activeTab: 'manage' | 'import' | 'general' = 'manage'
+  section: SettingsSection = 'manage'
   colorPresets = COLOR_PRESETS
   selectedGroup: CommandGroup
   dragIdx: number | null = null
+  dragOverIdx: number | null = null
 
   importFormat: ImportFormat = 'auto'
   pasteText = ''
@@ -507,6 +1039,15 @@ export class CommandHubSettingsTabComponent implements OnInit, OnDestroy {
     private cdr: ChangeDetectorRef,
   ) {
     this.selectedGroup = this.hub.activeGroup
+  }
+
+  get totalCommandCount(): number {
+    return this.hub.store.groups.reduce((sum, g) => sum + g.commands.length, 0)
+  }
+
+  get selectedGroupIndex(): number {
+    if (!this.selectedGroup) return -1
+    return this.hub.store.groups.findIndex(g => g.id === this.selectedGroup.id)
   }
 
   ngOnInit(): void {
@@ -533,6 +1074,14 @@ export class CommandHubSettingsTabComponent implements OnInit, OnDestroy {
     this.selectedGroup = g
   }
 
+  moveSelectedGroup(delta: -1 | 1): void {
+    const idx = this.selectedGroupIndex
+    if (idx < 0) return
+    const nextIdx = idx + delta
+    if (nextIdx < 0 || nextIdx >= this.hub.store.groups.length) return
+    this.hub.reorderGroups(idx, nextIdx)
+  }
+
   removeGroup(g: CommandGroup): void {
     this.hub.deleteGroup(g.id)
     this.selectedGroup = this.hub.activeGroup
@@ -548,11 +1097,47 @@ export class CommandHubSettingsTabComponent implements OnInit, OnDestroy {
     })
   }
 
+  setCommandColor(cmd: CommandItem, color: string): void {
+    cmd.color = color
+    this.hub.save()
+  }
+
+  toggleCommandFlag(cmd: CommandItem, key: 'appendNewline' | 'confirm'): void {
+    cmd[key] = !cmd[key]
+    this.hub.save()
+  }
+
+  setCommandDelay(cmd: CommandItem, raw: any): void {
+    const num = Number(raw)
+    cmd.lineDelayMs = Number.isFinite(num) && num >= 0 ? Math.round(num) : this.hub.store.defaultLineDelayMs
+    this.hub.save()
+  }
+
+  onDragStartCmd(idx: number): void {
+    this.dragIdx = idx
+  }
+
+  onDragOverCmd(ev: DragEvent, idx: number): void {
+    if (this.dragIdx === null) return
+    ev.preventDefault()
+    this.dragOverIdx = idx
+  }
+
+  onDragLeaveCmd(idx: number): void {
+    if (this.dragOverIdx === idx) this.dragOverIdx = null
+  }
+
   onDropCmd(toIdx: number): void {
     if (this.dragIdx !== null && this.dragIdx !== toIdx) {
       this.hub.reorderCommands(this.selectedGroup.id, this.dragIdx, toIdx)
     }
     this.dragIdx = null
+    this.dragOverIdx = null
+  }
+
+  onDragEndCmd(): void {
+    this.dragIdx = null
+    this.dragOverIdx = null
   }
 
   async onFileSelected(ev: Event): Promise<void> {
