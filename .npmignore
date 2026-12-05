@@ -1,0 +1,14 @@
+# Defense-in-depth: strictly exclude secrets, env, CI, and source files from npm tarball
+.env
+.env.*
+.npmrc
+.git/
+.github/
+.githooks/
+scripts/
+src/
+tsconfig.json
+webpack.config.js
+*.log
+*.tgz
+.DS_Store

@@ -1,0 +1,66 @@
+{
+  "name": "tabby-command-hub",
+  "version": "1.0.0",
+  "description": "Bottom command hub and resizable compose bar for Tabby with drag-and-drop sorting, variables, history lookup, bilingual UI, and Xshell/MobaXterm/SecureCRT import.",
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "tabby-plugin",
+    "tabby",
+    "terminal",
+    "ssh",
+    "xshell",
+    "mobaxterm",
+    "securecrt",
+    "command-hub"
+  ],
+  "author": "lxxix",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lxxix79/tabby-command-hub.git"
+  },
+  "homepage": "https://github.com/lxxix79/tabby-command-hub#readme",
+  "bugs": {
+    "url": "https://github.com/lxxix79/tabby-command-hub/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "apply:env": "node scripts/apply-env.mjs",
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "setup:hooks": "git config core.hooksPath .githooks",
+    "sync:gh-secret": "node scripts/sync-github-secret.mjs",
+    "publish:local": "node scripts/publish-local.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "webpack --mode production",
+    "watch": "webpack --mode development --watch",
+    "prepublishOnly": "npm run check:secrets && npm run typecheck && npm run build"
+  },
+  "peerDependencies": {
+    "tabby-core": "*",
+    "tabby-settings": "*",
+    "tabby-terminal": "*"
+  },
+  "devDependencies": {
+    "@angular/common": "^15.0.0",
+    "@angular/core": "^15.0.0",
+    "@angular/forms": "^15.0.0",
+    "rxjs": "^7.5.0",
+    "tabby-core": "latest",
+    "tabby-settings": "latest",
+    "tabby-terminal": "latest",
+    "ts-loader": "^9.5.1",
+    "typescript": "^5.3.0",
+    "webpack": "^5.90.0",
+    "webpack-cli": "^5.1.4"
+  }
+}

@@ -1,0 +1,19 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tgz
+*.log
+
+# Environment & credentials (STRICTLY NEVER COMMIT)
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
