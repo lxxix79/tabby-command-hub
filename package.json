@@ -1,6 +1,6 @@
 {
   "name": "tabby-command-hub",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Bottom command hub and resizable compose bar for Tabby with drag-and-drop sorting, variables, history lookup, bilingual UI, and Xshell/MobaXterm/SecureCRT import.",
   "main": "dist/index.js",
   "files": [

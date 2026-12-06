@@ -451,6 +451,17 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
   `,
   styles: [`
     .chs-root {
+      --ch-blue: #345c88;
+      --ch-blue-hover: #3e6a9b;
+      --ch-blue-border: #4672a3;
+      --ch-blue-border-hover: #5382b5;
+      --ch-blue-seg: #2e5178;
+      --ch-blue-text: #eef4fb;
+      --ch-blue-soft-fg: #7eaee0;
+      --ch-blue-soft-bg: rgba(74, 120, 171, 0.16);
+      --ch-blue-soft-border: rgba(96, 145, 200, 0.45);
+      --ch-blue-focus: #4d7bb0;
+      --ch-blue-ring: rgba(77, 123, 176, 0.24);
       padding: 4px 0 24px;
       color: var(--theme-fg, #e6edf3);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
@@ -520,8 +531,8 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
       color: #f0f4f8;
     }
     .chs-nav-btn.active {
-      background: var(--bs-primary, #3b82f6);
-      color: #ffffff;
+      background: var(--ch-blue-seg);
+      color: var(--ch-blue-text);
       font-weight: 600;
     }
     .chs-nav-badge {
@@ -588,9 +599,9 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
       color: #ffffff;
     }
     .chs-group-pill.active {
-      background: var(--bs-primary, #3b82f6);
-      border-color: var(--bs-primary, #3b82f6);
-      color: #ffffff;
+      background: var(--ch-blue);
+      border-color: var(--ch-blue-border);
+      color: var(--ch-blue-text);
       font-weight: 600;
     }
     .chs-pill-count {
@@ -599,14 +610,14 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
     }
     .chs-group-add {
       border-style: dashed;
-      border-color: rgba(59, 130, 246, 0.5);
+      border-color: var(--ch-blue-soft-border);
       background: transparent;
-      color: #60a5fa;
+      color: var(--ch-blue-soft-fg);
     }
     .chs-group-add:hover {
-      background: rgba(59, 130, 246, 0.12);
-      border-color: #60a5fa;
-      color: #93c5fd;
+      background: var(--ch-blue-soft-bg);
+      border-color: var(--ch-blue-soft-fg);
+      color: #a3c8ee;
     }
 
     .chs-seg {
@@ -633,8 +644,8 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
     }
     .chs-seg button:hover { color: #f0f4f8; }
     .chs-seg button.active {
-      background: var(--bs-primary, #3b82f6);
-      color: #ffffff;
+      background: var(--ch-blue-seg);
+      color: var(--ch-blue-text);
       font-weight: 600;
     }
 
@@ -657,12 +668,12 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
     .chs-btn:disabled { opacity: 0.38; cursor: not-allowed; }
     .chs-btn-sm { padding: 4px 9px; font-size: 11.5px; }
     .chs-btn-primary {
-      background: var(--bs-primary, #3b82f6);
-      border-color: var(--bs-primary, #3b82f6);
-      color: #ffffff;
+      background: var(--ch-blue);
+      border-color: var(--ch-blue-border);
+      color: var(--ch-blue-text);
       font-weight: 600;
     }
-    .chs-btn-primary:hover { background: #2563eb; border-color: #2563eb; }
+    .chs-btn-primary:hover { background: var(--ch-blue-hover); border-color: var(--ch-blue-border-hover); }
     .chs-btn-danger-ghost {
       background: transparent;
       border-color: rgba(239, 68, 68, 0.38);
@@ -709,8 +720,8 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
       transition: border-color 0.12s ease, box-shadow 0.12s ease;
     }
     .chs-input:focus {
-      border-color: #3b82f6;
-      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+      border-color: var(--ch-blue-focus);
+      box-shadow: 0 0 0 2px var(--ch-blue-ring);
     }
     .chs-mono {
       font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -741,7 +752,7 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
       transition: border-color 0.12s ease;
     }
     .chs-cmd-card.drag-over {
-      border-color: #3b82f6;
+      border-color: var(--ch-blue-focus);
     }
     .chs-cmd-top {
       display: flex;
@@ -806,9 +817,9 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
     }
     .chs-flag-pill:hover { color: #e6edf3; border-color: #444e62; }
     .chs-flag-pill.active {
-      background: rgba(59, 130, 246, 0.16);
-      border-color: rgba(59, 130, 246, 0.5);
-      color: #60a5fa;
+      background: var(--ch-blue-soft-bg);
+      border-color: var(--ch-blue-soft-border);
+      color: var(--ch-blue-soft-fg);
     }
     .chs-flag-pill.warn.active {
       background: rgba(239, 68, 68, 0.16);
@@ -907,8 +918,8 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
       transition: background 0.15s ease, border-color 0.15s ease;
     }
     .chs-switch.on {
-      background: var(--bs-primary, #3b82f6);
-      border-color: var(--bs-primary, #3b82f6);
+      background: var(--ch-blue);
+      border-color: var(--ch-blue-border);
     }
     .chs-switch-knob {
       position: absolute;
@@ -947,9 +958,9 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
     }
     .chs-quick-pill:hover { color: #f0f4f8; border-color: #465066; }
     .chs-quick-pill.active {
-      background: var(--bs-primary, #3b82f6);
-      border-color: var(--bs-primary, #3b82f6);
-      color: #ffffff;
+      background: var(--ch-blue-seg);
+      border-color: var(--ch-blue-border);
+      color: var(--ch-blue-text);
       font-weight: 600;
     }
     .chs-num-input {

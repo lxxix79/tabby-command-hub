@@ -180,12 +180,15 @@ export function generateId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
 }
 
+export const MIN_INPUT_BAR_HEIGHT = 42
+export const MAX_INPUT_BAR_HEIGHT = 280
+
 export const DEFAULT_CONFIG: CommandHubConfig = {
   language: 'zh',
   enabled: true,
   collapsed: false,
   showInputBar: true,
-  inputBarHeight: 38,
+  inputBarHeight: MIN_INPUT_BAR_HEIGHT,
   sendTarget: 'current',
   compactMode: false,
   autoSwitchGroup: true,

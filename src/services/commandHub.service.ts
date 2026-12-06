@@ -26,6 +26,8 @@ import {
   CommandItem,
   DEFAULT_CONFIG,
   ImportedGroup,
+  MAX_INPUT_BAR_HEIGHT,
+  MIN_INPUT_BAR_HEIGHT,
   SendTarget,
   generateId,
   parseExecutionSteps,
@@ -61,7 +63,9 @@ export class CommandHubService implements OnDestroy {
     const cfg = this.config.store.commandHub as CommandHubConfig
     if (!cfg.language) cfg.language = 'zh'
     if (cfg.showInputBar === undefined) cfg.showInputBar = true
-    if (!cfg.inputBarHeight || cfg.inputBarHeight < 34) cfg.inputBarHeight = 38
+    if (!cfg.inputBarHeight || cfg.inputBarHeight < MIN_INPUT_BAR_HEIGHT) {
+      cfg.inputBarHeight = MIN_INPUT_BAR_HEIGHT
+    }
     if (!cfg.sendTarget) cfg.sendTarget = 'current'
     if (!cfg.maxHistorySize || cfg.maxHistorySize < 10) cfg.maxHistorySize = 100
     if (!Array.isArray(cfg.commandHistory)) cfg.commandHistory = []
@@ -193,7 +197,7 @@ export class CommandHubService implements OnDestroy {
   }
 
   setInputBarHeight(height: number, persist = true): void {
-    const clamped = Math.max(34, Math.min(280, Math.round(height)))
+    const clamped = Math.max(MIN_INPUT_BAR_HEIGHT, Math.min(MAX_INPUT_BAR_HEIGHT, Math.round(height)))
     this.store.inputBarHeight = clamped
     if (persist) {
       this.save()
