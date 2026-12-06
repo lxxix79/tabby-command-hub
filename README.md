@@ -12,9 +12,9 @@ A persistent bottom **Command Hub** and resizable **Manual Command Compose Bar**
 - **Safety Controls**: Per-command color tint, optional auto-enter (`\r`), and confirmation prompt for high-risk or multi-terminal commands.
 - **Auto Profile Matching**: Bind regex rules to command groups to auto-switch when changing tabs or panes.
 - **Cross-Platform Import / Export**:
-  - Xshell (`.qcs` / `.xqc`, auto UTF-16 LE / UTF-8 / GB18030 detection)
-  - MobaXterm (`MobaXterm.ini` / `.mxtmacros`)
-  - SecureCRT (`ButtonBarV4.ini` / `ButtonBarV5.ini`)
+  - Xshell (`.qbl` / `.qblx` archive, auto UTF-16 LE / UTF-8 / GB18030 detection)
+  - MobaXterm (`MobaXterm.ini` / `.mobaconf` / `.mxtmacros`)
+  - SecureCRT (`ButtonBarV4.ini` / `ButtonBarV5.ini` / Export Settings `.xml`)
   - `tabby-quick-cmds` (one-click migration from `config.yaml`)
   - JSON / CSV import & export
 - **Bilingual UI**: Switch between 简体中文 and English live in Settings.

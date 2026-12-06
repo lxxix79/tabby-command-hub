@@ -4,9 +4,9 @@ import { NotificationsService } from 'tabby-core'
 import { SettingsTabProvider } from 'tabby-settings'
 import { COLOR_PRESETS, CommandGroup, CommandItem, ImportFormat, ImportedGroup } from '../models'
 import {
-  decodeFileBuffer,
   exportToCsv,
   exportToJson,
+  parseImportBuffer,
   parseImportContent,
   parseQuickCmdsFromConfig,
 } from '../parsers'
@@ -1158,8 +1158,7 @@ export class CommandHubSettingsTabComponent implements OnInit, OnDestroy {
 
     try {
       const buffer = await file.arrayBuffer()
-      const text = decodeFileBuffer(buffer)
-      this.previewGroups = parseImportContent(text, this.importFormat, file.name)
+      this.previewGroups = parseImportBuffer(buffer, this.importFormat, file.name)
       if (this.previewGroups.length === 0) {
         this.notifications.error(this.hub.t('noticeParseEmpty'))
       } else {

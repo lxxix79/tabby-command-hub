@@ -31,6 +31,7 @@ module.exports = {
     'fs',
     'path',
     'os',
+    'zlib',
     'electron',
     /^rxjs/,
     /^@angular/,

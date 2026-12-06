@@ -204,20 +204,12 @@ export const DEFAULT_CONFIG: CommandHubConfig = {
       matchPattern: '',
       commands: [
         {
-          id: 'cmd_cli',
-          name: 'cli',
+          id: 'cmd_ll',
+          name: 'll',
           command: 'ls -lah',
           appendNewline: true,
           confirm: false,
           color: '#30d158',
-        },
-        {
-          id: 'cmd_stat',
-          name: 'stat',
-          command: 'df -h\nfree -h',
-          appendNewline: true,
-          confirm: false,
-          color: '#0a84ff',
         },
         {
           id: 'cmd_tail',
@@ -233,11 +225,11 @@ export const DEFAULT_CONFIG: CommandHubConfig = {
           command: 'grep -rn "',
           appendNewline: false,
           confirm: false,
-          color: '',
+          color: '#bf5af2',
         },
         {
           id: 'cmd_ctrlc',
-          name: 'Ctrl+C',
+          name: 'ctrl+c',
           command: '\\x03',
           appendNewline: false,
           confirm: false,
