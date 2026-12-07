@@ -28,6 +28,7 @@ module.exports = {
     ],
   },
   externals: [
+    'child_process',
     'fs',
     'path',
     'os',

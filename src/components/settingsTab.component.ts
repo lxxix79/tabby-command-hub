@@ -6,7 +6,7 @@ import { COLOR_PRESETS, CommandGroup, CommandItem, ImportFormat, ImportedGroup }
 import {
   exportToCsv,
   exportToJson,
-  parseImportBuffer,
+  parseImportBufferAsync,
   parseImportContent,
   parseQuickCmdsFromConfig,
 } from '../parsers'
@@ -371,7 +371,7 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
               <div class="chs-import-actions">
                 <label class="chs-btn chs-btn-primary" style="cursor: pointer; margin: 0">
                   {{ hub.t('btnPickFile') }}
-                  <input type="file" hidden (change)="onFileSelected($event)" />
+                  <input type="file" multiple hidden (change)="onFileSelected($event)" />
                 </label>
                 <button type="button" class="chs-btn" (click)="loadFromQuickCmds()">
                   {{ hub.t('btnReadQuickCmds') }}
@@ -1153,14 +1153,32 @@ export class CommandHubSettingsTabComponent implements OnInit, OnDestroy {
 
   async onFileSelected(ev: Event): Promise<void> {
     const input = ev.target as HTMLInputElement
-    const file = input.files?.[0]
-    if (!file) return
+    const files = input.files ? Array.from(input.files) : []
+    if (files.length === 0) return
 
     try {
-      const buffer = await file.arrayBuffer()
-      this.previewGroups = parseImportBuffer(buffer, this.importFormat, file.name)
+      const merged: ImportedGroup[] = []
+      let encryptedSeen = false
+      for (const file of files) {
+        try {
+          const buffer = await file.arrayBuffer()
+          const groups = await parseImportBufferAsync(buffer, this.importFormat, file.name)
+          merged.push(...groups)
+        } catch (fileErr: any) {
+          if (fileErr?.code === 'ARCHIVE_ENCRYPTED') {
+            encryptedSeen = true
+          } else {
+            throw fileErr
+          }
+        }
+      }
+      this.previewGroups = merged
       if (this.previewGroups.length === 0) {
-        this.notifications.error(this.hub.t('noticeParseEmpty'))
+        if (encryptedSeen) {
+          this.notifications.error(this.hub.t('noticeArchiveEncrypted'))
+        } else {
+          this.notifications.error(this.hub.t('noticeParseEmpty'))
+        }
       } else {
         this.notifications.info(this.hub.t('noticeParseOk', { count: this.getSelectedImportCount() }))
       }

@@ -1,101 +1,542 @@
+import * as zlib from 'zlib'
 import { CommandGroup, ImportFormat, ImportedCommand, ImportedGroup } from './models'
 
 declare const require: any
+declare const Buffer: any
+declare const process: any
 
 interface ZipEntry {
   path: string
   data: Uint8Array
 }
 
-function getNodeZlib(): any {
+interface RawZipEntry {
+  path: string
+  method: number
+  flags: number
+  compSlice: Uint8Array
+}
+
+interface ZipExtractReport {
+  entries: ZipEntry[]
+  hasEncrypted: boolean
+}
+
+function getNodeModule(name: string): any {
   try {
-    return typeof require === 'function' ? require('zlib') : null
+    const gReq = (globalThis as any)?.require
+    if (typeof gReq === 'function') {
+      return gReq(name)
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    // Avoid static webpack bundling for optional Node runtime modules
+    const evalReq = eval('require')
+    if (typeof evalReq === 'function') {
+      return evalReq(name)
+    }
+  } catch {
+    // ignore
+  }
+  return null
+}
+
+function getNodeZlib(): any {
+  if (zlib && typeof (zlib as any).inflateRawSync === 'function') {
+    return zlib
+  }
+  return getNodeModule('zlib')
+}
+
+function toNodeBuffer(bytes: Uint8Array): any {
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  }
+  return bytes
+}
+
+function inflateRawSyncSafe(compSlice: Uint8Array): Uint8Array | null {
+  const z = getNodeZlib()
+  if (!z) return null
+  const input = toNodeBuffer(compSlice)
+  if (typeof z.inflateRawSync === 'function') {
+    try {
+      const raw = z.inflateRawSync(input, { maxOutputLength: 20 * 1024 * 1024 })
+      return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+    } catch {
+      try {
+        const raw = z.inflateRawSync(input)
+        return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+      } catch {
+        // fall through to zlib-wrapped inflate
+      }
+    }
+  }
+  if (typeof z.inflateSync === 'function') {
+    try {
+      const raw = z.inflateSync(input)
+      return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+    } catch {
+      // ignore
+    }
+  }
+  return null
+}
+
+async function decompressWebStream(
+  data: Uint8Array,
+  format: 'deflate-raw' | 'deflate' | 'gzip',
+): Promise<Uint8Array | null> {
+  const DS = (globalThis as any)?.DecompressionStream
+  if (typeof DS !== 'function') return null
+  try {
+    const ds = new DS(format)
+    const writer = ds.writable.getWriter()
+    const writePromise = writer.write(data).then(() => writer.close())
+    const reader = ds.readable.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (value) {
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value)
+        chunks.push(chunk)
+        total += chunk.byteLength
+        if (total > 20 * 1024 * 1024) {
+          await reader.cancel()
+          return null
+        }
+      }
+    }
+    await writePromise.catch(() => {})
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (const c of chunks) {
+      out.set(c, offset)
+      offset += c.byteLength
+    }
+    return out
   } catch {
     return null
   }
 }
 
+async function inflateRawAsyncSafe(compSlice: Uint8Array): Promise<Uint8Array | null> {
+  const syncRes = inflateRawSyncSafe(compSlice)
+  if (syncRes) return syncRes
+  const rawWeb = await decompressWebStream(compSlice, 'deflate-raw')
+  if (rawWeb) return rawWeb
+  return decompressWebStream(compSlice, 'deflate')
+}
+
+function isGzipBuffer(bytes: Uint8Array): boolean {
+  return bytes.length >= 10 && bytes[0] === 0x1f && bytes[1] === 0x8b
+}
+
+function isZlibStreamBuffer(bytes: Uint8Array): boolean {
+  if (bytes.length < 6) return false
+  const cmf = bytes[0]
+  const flg = bytes[1]
+  return (cmf & 0x0f) === 8 && (cmf >> 4) <= 7 && ((cmf * 256 + flg) % 31) === 0
+}
+
+function isTarBuffer(bytes: Uint8Array): boolean {
+  if (bytes.length < 512) return false
+  const magic = String.fromCharCode(bytes[257], bytes[258], bytes[259], bytes[260], bytes[261])
+  return magic === 'ustar'
+}
+
+function isOtherKnownArchive(bytes: Uint8Array): boolean {
+  if (bytes.length < 6) return false
+  // 7z: 37 7A BC AF 27 1C
+  if (bytes[0] === 0x37 && bytes[1] === 0x7a && bytes[2] === 0xbc && bytes[3] === 0xaf && bytes[4] === 0x27 && bytes[5] === 0x1c) {
+    return true
+  }
+  // RAR: Rar!
+  if (bytes[0] === 0x52 && bytes[1] === 0x61 && bytes[2] === 0x72 && bytes[3] === 0x21) {
+    return true
+  }
+  // MS-CAB: MSCF
+  if (bytes[0] === 0x4d && bytes[1] === 0x53 && bytes[2] === 0x43 && bytes[3] === 0x46) {
+    return true
+  }
+  // BZip2: BZh
+  if (bytes[0] === 0x42 && bytes[1] === 0x5a && bytes[2] === 0x68) {
+    return true
+  }
+  // XZ: FD 37 7A 58 5A 00
+  if (bytes[0] === 0xfd && bytes[1] === 0x37 && bytes[2] === 0x7a && bytes[3] === 0x58 && bytes[4] === 0x5a && bytes[5] === 0x00) {
+    return true
+  }
+  return false
+}
+
+function findFirstLocalHeaderOffset(bytes: Uint8Array, maxScan = 65536): number {
+  const limit = Math.min(bytes.length - 4, maxScan)
+  for (let i = 0; i <= limit; i++) {
+    if (
+      bytes[i] === 0x50 &&
+      bytes[i + 1] === 0x4b &&
+      bytes[i + 2] === 0x03 &&
+      bytes[i + 3] === 0x04
+    ) {
+      return i
+    }
+  }
+  return -1
+}
+
+function findEocdOffset(bytes: Uint8Array, view: DataView): number {
+  if (bytes.length < 22) return -1
+  const minPos = Math.max(0, bytes.length - 65557)
+  let fallbackPos = -1
+  for (let i = bytes.length - 22; i >= minPos; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      const commentLen = view.getUint16(i + 20, true)
+      if (i + 22 + commentLen === bytes.length) {
+        return i
+      }
+      if (fallbackPos < 0 && i + 22 + commentLen <= bytes.length) {
+        fallbackPos = i
+      }
+    }
+  }
+  return fallbackPos
+}
+
 export function isZipBuffer(buffer: ArrayBuffer | Uint8Array): boolean {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
-  return (
-    bytes.length >= 4 &&
+  if (bytes.length < 4) return false
+  if (
     bytes[0] === 0x50 &&
     bytes[1] === 0x4b &&
-    (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07) &&
-    (bytes[3] === 0x04 || bytes[3] === 0x06 || bytes[3] === 0x08)
-  )
+    (
+      (bytes[2] === 0x03 && bytes[3] === 0x04) ||
+      (bytes[2] === 0x05 && bytes[3] === 0x06) ||
+      (bytes[2] === 0x07 && bytes[3] === 0x08) ||
+      (bytes[2] === 0x30 && bytes[3] === 0x30) // PK00 split-single-segment ZIP
+    )
+  ) {
+    return true
+  }
+  // Support ZIP archives with a custom preamble/header before PK\x03\x04
+  if (bytes.length >= 22) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const eocd = findEocdOffset(bytes, view)
+    if (eocd >= 0 && findFirstLocalHeaderOffset(bytes) >= 0) {
+      return true
+    }
+  }
+  return false
 }
 
 function decodeZipEntryPath(nameBytes: Uint8Array, isUtf8Flag: boolean): string {
+  const clean = (s: string) => s.replace(/\0+$/, '').replace(/\\/g, '/')
   if (isUtf8Flag) {
-    return new TextDecoder('utf-8').decode(nameBytes)
+    return clean(new TextDecoder('utf-8').decode(nameBytes))
   }
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(nameBytes)
+    return clean(new TextDecoder('utf-8', { fatal: true }).decode(nameBytes))
   } catch {
     try {
-      return new TextDecoder('gb18030').decode(nameBytes)
+      return clean(new TextDecoder('gb18030').decode(nameBytes))
     } catch {
-      return new TextDecoder('utf-8').decode(nameBytes)
+      return clean(new TextDecoder('utf-8').decode(nameBytes))
     }
   }
 }
 
-export function extractZipEntries(buffer: ArrayBuffer | Uint8Array): ZipEntry[] {
-  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
-  if (bytes.length < 22) return []
+function readUint64LEAsNumber(view: DataView, offset: number): number {
+  const low = view.getUint32(offset, true)
+  const high = view.getUint32(offset + 4, true)
+  return high * 0x100000000 + low
+}
+
+function parseZipExtraFields(
+  bytes: Uint8Array,
+  view: DataView,
+  extraStart: number,
+  extraLen: number,
+  needUncompSize: boolean,
+  needCompSize: boolean,
+  needLocalOffset: boolean,
+): { unicodePath?: string; compSize?: number; localOffset?: number } {
+  const result: { unicodePath?: string; compSize?: number; localOffset?: number } = {}
+  const end = Math.min(bytes.length, extraStart + extraLen)
+  let pos = extraStart
+  while (pos + 4 <= end) {
+    const headerId = view.getUint16(pos, true)
+    const dataSize = view.getUint16(pos + 2, true)
+    const dataPos = pos + 4
+    if (dataPos + dataSize > end) break
+
+    if (headerId === 0x0001) {
+      // ZIP64 Extended Information Extra Field
+      let p = dataPos
+      if (needUncompSize && p + 8 <= dataPos + dataSize) {
+        p += 8
+      }
+      if (needCompSize && p + 8 <= dataPos + dataSize) {
+        result.compSize = readUint64LEAsNumber(view, p)
+        p += 8
+      }
+      if (needLocalOffset && p + 8 <= dataPos + dataSize) {
+        result.localOffset = readUint64LEAsNumber(view, p)
+      }
+    } else if (headerId === 0x7075 && dataSize > 5) {
+      // Info-ZIP Unicode Path Extra Field: version (1) + nameCRC32 (4) + utf8 name
+      const version = bytes[dataPos]
+      if (version === 1) {
+        const utf8Name = new TextDecoder('utf-8').decode(bytes.subarray(dataPos + 5, dataPos + dataSize))
+        const cleaned = utf8Name.replace(/\0+$/, '').replace(/\\/g, '/')
+        if (cleaned) result.unicodePath = cleaned
+      }
+    }
+
+    pos = dataPos + dataSize
+  }
+  return result
+}
+
+function parseCentralDirectoryRawEntries(bytes: Uint8Array): { rawEntries: RawZipEntry[]; hasEncrypted: boolean } {
+  const rawEntries: RawZipEntry[] = []
+  let hasEncrypted = false
+  if (bytes.length < 22) return { rawEntries, hasEncrypted }
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const minPos = Math.max(0, bytes.length - 65557)
-  let eocdPos = -1
-  for (let i = bytes.length - 22; i >= minPos; i--) {
-    if (view.getUint32(i, true) === 0x06054b50) {
-      eocdPos = i
-      break
+  const eocdPos = findEocdOffset(bytes, view)
+  if (eocdPos < 0) return { rawEntries, hasEncrypted }
+
+  let totalEntries = view.getUint16(eocdPos + 10, true) || view.getUint16(eocdPos + 8, true)
+  let cdSize = view.getUint32(eocdPos + 12, true)
+  let cdOffset = view.getUint32(eocdPos + 16, true)
+
+  // Support ZIP64 EOCD Locator (0x07064b50) & ZIP64 EOCD (0x06064b50)
+  if (
+    (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) &&
+    eocdPos >= 20 &&
+    view.getUint32(eocdPos - 20, true) === 0x07064b50
+  ) {
+    const zip64EocdOffset = readUint64LEAsNumber(view, eocdPos - 12)
+    if (
+      zip64EocdOffset >= 0 &&
+      zip64EocdOffset + 56 <= bytes.length &&
+      view.getUint32(zip64EocdOffset, true) === 0x06064b50
+    ) {
+      totalEntries = readUint64LEAsNumber(view, zip64EocdOffset + 32)
+      cdSize = readUint64LEAsNumber(view, zip64EocdOffset + 40)
+      cdOffset = readUint64LEAsNumber(view, zip64EocdOffset + 48)
     }
   }
-  if (eocdPos < 0) return []
 
-  const totalEntries = view.getUint16(eocdPos + 10, true)
-  let cursor = view.getUint32(eocdPos + 16, true)
-  const zlib = getNodeZlib()
-  const entries: ZipEntry[] = []
+  // Handle archives with a leading preamble before the ZIP payload
+  let baseOffset = 0
+  if (
+    cdOffset + 4 > bytes.length ||
+    view.getUint32(cdOffset, true) !== 0x02014b50
+  ) {
+    const candidateCd = eocdPos - cdSize
+    if (
+      candidateCd >= 0 &&
+      candidateCd + 4 <= bytes.length &&
+      view.getUint32(candidateCd, true) === 0x02014b50
+    ) {
+      baseOffset = candidateCd - cdOffset
+      cdOffset = candidateCd
+    }
+  }
 
+  let cursor = cdOffset
   for (let idx = 0; idx < totalEntries && cursor + 46 <= bytes.length; idx++) {
     if (view.getUint32(cursor, true) !== 0x02014b50) break
 
     const flags = view.getUint16(cursor + 8, true)
     const method = view.getUint16(cursor + 10, true)
-    const compSize = view.getUint32(cursor + 20, true)
+    let compSize = view.getUint32(cursor + 20, true)
+    const uncompSize = view.getUint32(cursor + 24, true)
     const fnLen = view.getUint16(cursor + 28, true)
     const extraLen = view.getUint16(cursor + 30, true)
     const commentLen = view.getUint16(cursor + 32, true)
-    const localOffset = view.getUint32(cursor + 42, true)
+    const externalAttr = view.getUint32(cursor + 38, true)
+    let localOffset = view.getUint32(cursor + 42, true)
 
-    const nameBytes = bytes.subarray(cursor + 46, cursor + 46 + fnLen)
-    const entryPath = decodeZipEntryPath(nameBytes, (flags & 0x0800) !== 0)
+    const nameStart = cursor + 46
+    const extraStart = nameStart + fnLen
+    const nameBytes = bytes.subarray(nameStart, Math.min(bytes.length, extraStart))
+    let entryPath = decodeZipEntryPath(nameBytes, (flags & 0x0800) !== 0)
+
+    if (extraLen > 0 && extraStart + extraLen <= bytes.length) {
+      const extraInfo = parseZipExtraFields(
+        bytes,
+        view,
+        extraStart,
+        extraLen,
+        uncompSize === 0xffffffff,
+        compSize === 0xffffffff,
+        localOffset === 0xffffffff,
+      )
+      if (extraInfo.unicodePath) entryPath = extraInfo.unicodePath
+      if (extraInfo.compSize !== undefined) compSize = extraInfo.compSize
+      if (extraInfo.localOffset !== undefined) localOffset = extraInfo.localOffset
+    }
+
     cursor += 46 + fnLen + extraLen + commentLen
 
-    if (entryPath.endsWith('/') || (flags & 0x01) !== 0) continue
-    if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) {
+    const isDosDir = (externalAttr & 0x10) !== 0 && compSize === 0 && uncompSize === 0
+    if (!entryPath || entryPath.endsWith('/') || isDosDir) continue
+    if ((flags & 0x01) !== 0) {
+      hasEncrypted = true
       continue
     }
 
-    const localFnLen = view.getUint16(localOffset + 26, true)
-    const localExtraLen = view.getUint16(localOffset + 28, true)
-    const dataStart = localOffset + 30 + localFnLen + localExtraLen
-    if (dataStart + compSize > bytes.length) continue
+    let resolvedLocal = localOffset + baseOffset
+    if (
+      resolvedLocal < 0 ||
+      resolvedLocal + 30 > bytes.length ||
+      view.getUint32(resolvedLocal, true) !== 0x04034b50
+    ) {
+      if (localOffset + 30 <= bytes.length && view.getUint32(localOffset, true) === 0x04034b50) {
+        resolvedLocal = localOffset
+      } else {
+        continue
+      }
+    }
 
-    const compSlice = bytes.subarray(dataStart, dataStart + compSize)
+    const localFnLen = view.getUint16(resolvedLocal + 26, true)
+    const localExtraLen = view.getUint16(resolvedLocal + 28, true)
+    const dataStart = resolvedLocal + 30 + localFnLen + localExtraLen
+    if (dataStart < 0 || dataStart + compSize > bytes.length) continue
+
+    rawEntries.push({
+      path: entryPath,
+      method,
+      flags,
+      compSlice: bytes.subarray(dataStart, dataStart + compSize),
+    })
+  }
+
+  return { rawEntries, hasEncrypted }
+}
+
+function findNextZipRecordOffset(bytes: Uint8Array, start: number): number {
+  for (let i = start; i + 4 <= bytes.length; i++) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b) {
+      const b2 = bytes[i + 2]
+      const b3 = bytes[i + 3]
+      if (
+        (b2 === 0x03 && b3 === 0x04) || // Local file header
+        (b2 === 0x01 && b3 === 0x02) || // Central directory header
+        (b2 === 0x05 && b3 === 0x06) || // EOCD
+        (b2 === 0x07 && b3 === 0x08)    // Data descriptor signature
+      ) {
+        return i
+      }
+    }
+  }
+  return bytes.length
+}
+
+function parseLocalHeadersRawEntries(bytes: Uint8Array): { rawEntries: RawZipEntry[]; hasEncrypted: boolean } {
+  const rawEntries: RawZipEntry[] = []
+  let hasEncrypted = false
+  const firstLocal = findFirstLocalHeaderOffset(bytes)
+  if (firstLocal < 0) return { rawEntries, hasEncrypted }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let pos = firstLocal
+
+  while (pos + 30 <= bytes.length) {
+    if (view.getUint32(pos, true) !== 0x04034b50) {
+      const nextSig = findNextZipRecordOffset(bytes, pos + 1)
+      if (nextSig >= bytes.length || view.getUint32(nextSig, true) !== 0x04034b50) break
+      pos = nextSig
+    }
+
+    const flags = view.getUint16(pos + 6, true)
+    const method = view.getUint16(pos + 8, true)
+    let compSize = view.getUint32(pos + 18, true)
+    const uncompSize = view.getUint32(pos + 22, true)
+    const fnLen = view.getUint16(pos + 26, true)
+    const extraLen = view.getUint16(pos + 28, true)
+
+    const nameStart = pos + 30
+    const extraStart = nameStart + fnLen
+    const dataStart = extraStart + extraLen
+    if (dataStart > bytes.length) break
+
+    let entryPath = decodeZipEntryPath(bytes.subarray(nameStart, extraStart), (flags & 0x0800) !== 0)
+    if (extraLen > 0) {
+      const extraInfo = parseZipExtraFields(
+        bytes,
+        view,
+        extraStart,
+        extraLen,
+        uncompSize === 0xffffffff,
+        compSize === 0xffffffff,
+        false,
+      )
+      if (extraInfo.unicodePath) entryPath = extraInfo.unicodePath
+      if (extraInfo.compSize !== undefined) compSize = extraInfo.compSize
+    }
+
+    let dataEnd: number
+    let nextPos: number
+    if ((flags & 0x08) !== 0 && compSize === 0) {
+      const nextSig = findNextZipRecordOffset(bytes, dataStart)
+      dataEnd = nextSig
+      if (nextSig + 16 <= bytes.length && view.getUint32(nextSig, true) === 0x08074b50) {
+        nextPos = nextSig + 16
+      } else {
+        nextPos = nextSig
+      }
+    } else {
+      dataEnd = dataStart + compSize
+      if (dataEnd > bytes.length) break
+      nextPos = dataEnd
+    }
+
+    if ((flags & 0x01) !== 0) {
+      hasEncrypted = true
+    } else if (entryPath && !entryPath.endsWith('/')) {
+      rawEntries.push({
+        path: entryPath,
+        method,
+        flags,
+        compSlice: bytes.subarray(dataStart, dataEnd),
+      })
+    }
+
+    pos = nextPos > pos ? nextPos : pos + 30
+  }
+
+  return { rawEntries, hasEncrypted }
+}
+
+function collectRawZipEntries(bytes: Uint8Array): { rawEntries: RawZipEntry[]; hasEncrypted: boolean } {
+  const cd = parseCentralDirectoryRawEntries(bytes)
+  if (cd.rawEntries.length > 0 || cd.hasEncrypted) {
+    return cd
+  }
+  return parseLocalHeadersRawEntries(bytes)
+}
+
+export function extractZipEntries(buffer: ArrayBuffer | Uint8Array): ZipEntry[] {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
+  const { rawEntries } = collectRawZipEntries(bytes)
+  const entries: ZipEntry[] = []
+
+  for (const raw of rawEntries) {
     try {
-      if (method === 0) {
-        entries.push({ path: entryPath, data: compSlice })
-      } else if (method === 8 && zlib?.inflateRawSync) {
-        const raw = zlib.inflateRawSync(compSlice, { maxOutputLength: 10 * 1024 * 1024 })
-        entries.push({
-          path: entryPath,
-          data: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
-        })
+      if (raw.method === 0) {
+        entries.push({ path: raw.path, data: raw.compSlice })
+      } else if (raw.method === 8) {
+        const inflated = inflateRawSyncSafe(raw.compSlice)
+        if (inflated) {
+          entries.push({ path: raw.path, data: inflated })
+        }
       }
     } catch {
       // skip corrupted entry
@@ -103,6 +544,194 @@ export function extractZipEntries(buffer: ArrayBuffer | Uint8Array): ZipEntry[] 
   }
 
   return entries
+}
+
+async function extractZipEntriesAsync(bytes: Uint8Array): Promise<ZipExtractReport> {
+  const { rawEntries, hasEncrypted } = collectRawZipEntries(bytes)
+  const entries: ZipEntry[] = []
+
+  for (const raw of rawEntries) {
+    try {
+      if (raw.method === 0) {
+        entries.push({ path: raw.path, data: raw.compSlice })
+      } else if (raw.method === 8) {
+        const inflated = await inflateRawAsyncSafe(raw.compSlice)
+        if (inflated) {
+          entries.push({ path: raw.path, data: inflated })
+        }
+      }
+    } catch {
+      // skip corrupted entry
+    }
+  }
+
+  return { entries, hasEncrypted }
+}
+
+function extractTarEntries(bytes: Uint8Array): ZipEntry[] {
+  const entries: ZipEntry[] = []
+  let offset = 0
+  while (offset + 512 <= bytes.length) {
+    const header = bytes.subarray(offset, offset + 512)
+    let allZero = true
+    for (let i = 0; i < 512; i++) {
+      if (header[i] !== 0) {
+        allZero = false
+        break
+      }
+    }
+    if (allZero) break
+
+    const nameRaw = decodeZipEntryPath(header.subarray(0, 100), false)
+    const prefixRaw = decodeZipEntryPath(header.subarray(345, 500), false)
+    const fullPath = prefixRaw ? `${prefixRaw}/${nameRaw}` : nameRaw
+    const typeFlag = header[156]
+    const sizeStr = String.fromCharCode(...header.subarray(124, 136))
+      .replace(/\0.*$/, '')
+      .trim()
+    const size = parseInt(sizeStr, 8) || 0
+
+    const dataStart = offset + 512
+    const dataEnd = dataStart + size
+    if (dataEnd > bytes.length) break
+
+    if (
+      fullPath &&
+      !fullPath.endsWith('/') &&
+      (typeFlag === 0 || typeFlag === 48) // normal file ('\0' or '0')
+    ) {
+      entries.push({
+        path: fullPath,
+        data: bytes.subarray(dataStart, dataEnd),
+      })
+    }
+
+    const blocks = Math.ceil(size / 512)
+    offset = dataStart + blocks * 512
+  }
+  return entries
+}
+
+async function gunzipBufferAsync(bytes: Uint8Array): Promise<Uint8Array | null> {
+  const z = getNodeZlib()
+  if (z && typeof z.gunzipSync === 'function') {
+    try {
+      const raw = z.gunzipSync(toNodeBuffer(bytes))
+      return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+    } catch {
+      // fallback to web stream
+    }
+  }
+  return decompressWebStream(bytes, 'gzip')
+}
+
+async function extractViaSystemArchiveTool(bytes: Uint8Array, fileName: string): Promise<ZipEntry[]> {
+  const fs = getNodeModule('fs')
+  const os = getNodeModule('os')
+  const path = getNodeModule('path')
+  const cp = getNodeModule('child_process')
+  if (!fs || !os || !path || !cp || typeof cp.execFile !== 'function') {
+    return []
+  }
+
+  let tmpDir = ''
+  try {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tabby-ch-arch-'))
+    const safeExt = path.extname(fileName || '').replace(/[^.a-zA-Z0-9]/g, '') || '.zip'
+    const archivePath = path.join(tmpDir, `archive${safeExt}`)
+    const outDir = path.join(tmpDir, 'out')
+    fs.mkdirSync(outDir, { recursive: true })
+    fs.writeFileSync(archivePath, toNodeBuffer(bytes))
+
+    const runExec = (cmd: string, args: string[]): Promise<boolean> =>
+      new Promise(resolve => {
+        try {
+          cp.execFile(
+            cmd,
+            args,
+            { timeout: 10000, windowsHide: true },
+            (err: any) => resolve(!err),
+          )
+        } catch {
+          resolve(false)
+        }
+      })
+
+    const collectExtracted = (): ZipEntry[] => {
+      const results: ZipEntry[] = []
+      const walk = (dir: string, relPrefix: string) => {
+        if (results.length >= 500) return
+        let items: any[] = []
+        try {
+          items = fs.readdirSync(dir, { withFileTypes: true })
+        } catch {
+          return
+        }
+        for (const item of items) {
+          if (results.length >= 500) break
+          const full = path.join(dir, item.name)
+          const rel = relPrefix ? `${relPrefix}/${item.name}` : item.name
+          if (item.isDirectory()) {
+            walk(full, rel)
+          } else if (item.isFile()) {
+            try {
+              const stat = fs.statSync(full)
+              if (stat.size > 0 && stat.size <= 10 * 1024 * 1024) {
+                const buf = fs.readFileSync(full)
+                results.push({
+                  path: rel.replace(/\\/g, '/'),
+                  data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+                })
+              }
+            } catch {
+              // ignore unreadable file
+            }
+          }
+        }
+      }
+      walk(outDir, '')
+      return results
+    }
+
+    // 1. Try system `tar` (Windows 10/11 built-in bsdtar/libarchive supports zip, deflate64, 7z, cab, tar, gz, rar!)
+    await runExec('tar', ['-xf', archivePath, '-C', outDir])
+    let extracted = collectExtracted()
+    if (extracted.length > 0) return extracted
+
+    const isWin = typeof process !== 'undefined' && process.platform === 'win32'
+    if (isWin) {
+      // 2. Windows PowerShell Expand-Archive requires a .zip extension
+      const zipCopy = safeExt.toLowerCase() === '.zip' ? archivePath : path.join(tmpDir, 'archive.zip')
+      if (zipCopy !== archivePath) {
+        fs.copyFileSync(archivePath, zipCopy)
+      }
+      await runExec('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Expand-Archive -LiteralPath '${zipCopy.replace(/'/g, "''")}' -DestinationPath '${outDir.replace(/'/g, "''")}' -Force`,
+      ])
+      extracted = collectExtracted()
+      if (extracted.length > 0) return extracted
+    } else {
+      // 3. macOS / Linux `unzip`
+      await runExec('unzip', ['-o', '-qq', archivePath, '-d', outDir])
+      extracted = collectExtracted()
+      if (extracted.length > 0) return extracted
+    }
+
+    return []
+  } catch {
+    return []
+  } finally {
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+  }
 }
 
 export function decodeFileBuffer(buffer: ArrayBuffer | Uint8Array): string {
@@ -139,12 +768,32 @@ export function decodeFileBuffer(buffer: ArrayBuffer | Uint8Array): string {
   }
 }
 
+function isSkippableArchiveEntry(entryPath: string): boolean {
+  const norm = entryPath.replace(/\\/g, '/')
+  if (!norm || norm.endsWith('/')) return true
+  if (norm.startsWith('__MACOSX/') || norm.includes('/__MACOSX/')) return true
+  const base = norm.split('/').pop()?.toLowerCase() || ''
+  if (base === '.ds_store' || base === 'thumbs.db') return true
+  if (/\.(png|jpe?g|gif|ico|bmp|webp|svg|exe|dll|so|dylib|pdf|woff2?|ttf|otf|mp3|mp4|bin)$/i.test(base)) {
+    return true
+  }
+  return false
+}
+
 function extractGroupNameFromArchivePath(entryPath: string, fallbackName: string): string {
   const parts = entryPath.replace(/\\/g, '/').split('/').filter(Boolean)
   if (parts.length === 0) return fallbackName
   const fileName = parts[parts.length - 1]
   const fileBase = fileName.replace(/\.[^.]+$/, '')
   const dirs = parts.slice(0, -1)
+
+  // Strip redundant top-level Xshell quick command wrapper directory names
+  while (
+    dirs.length > 0 &&
+    /^(quickbuttonfiles|quickbuttons|quickcommands|quickcommand|xshell)$/i.test(dirs[0])
+  ) {
+    dirs.shift()
+  }
 
   if (dirs.length === 0) {
     return fileBase || fallbackName
@@ -165,46 +814,227 @@ function extractGroupNameFromArchivePath(entryPath: string, fallbackName: string
   return [...dirs, fileBase].join(' / ')
 }
 
+function finalizeArchiveGroups(groups: ImportedGroup[]): ImportedGroup[] {
+  groups.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+  return groups.map(g => ({
+    ...g,
+    selected: true,
+    commands: g.commands.map(c => ({ ...c, selected: true })),
+  }))
+}
+
+function parseArchiveEntriesSync(
+  entries: ZipEntry[],
+  format: ImportFormat,
+  baseName: string,
+  depth = 0,
+): ImportedGroup[] {
+  const groups: ImportedGroup[] = []
+  const candidates = entries.filter(e => !isSkippableArchiveEntry(e.path))
+
+  for (const entry of candidates) {
+    if (depth < 2 && isZipBuffer(entry.data)) {
+      const nested = extractZipEntries(entry.data)
+      if (nested.length > 0) {
+        groups.push(...parseArchiveEntriesSync(nested, format, extractGroupNameFromArchivePath(entry.path, baseName), depth + 1))
+        continue
+      }
+    }
+
+    const text = decodeFileBuffer(entry.data)
+    if (!text.trim()) continue
+    const groupName = extractGroupNameFromArchivePath(entry.path, baseName)
+    let parsed: ImportedGroup[]
+    if (format === 'xshell') {
+      parsed = parseXshell(text, groupName)
+    } else if (format === 'auto') {
+      const xs = parseXshell(text, groupName)
+      parsed = xs.some(g => g.commands.length > 0) ? xs : parseImportContent(text, 'auto', entry.path)
+    } else {
+      parsed = parseImportContent(text, format, entry.path)
+    }
+
+    for (const g of parsed) {
+      if (g.commands.length > 0) {
+        groups.push({
+          ...g,
+          name: g.name || groupName,
+        })
+      }
+    }
+  }
+
+  return groups
+}
+
+async function parseArchiveEntriesAsync(
+  entries: ZipEntry[],
+  format: ImportFormat,
+  baseName: string,
+  depth = 0,
+): Promise<ImportedGroup[]> {
+  const groups: ImportedGroup[] = []
+  const candidates = entries.filter(e => !isSkippableArchiveEntry(e.path))
+
+  for (const entry of candidates) {
+    if (depth < 2 && (isZipBuffer(entry.data) || isGzipBuffer(entry.data) || isTarBuffer(entry.data))) {
+      const nestedGroups = await parseImportBufferAsync(
+        entry.data.buffer.slice(entry.data.byteOffset, entry.data.byteOffset + entry.data.byteLength) as ArrayBuffer,
+        format,
+        entry.path,
+        depth + 1,
+      )
+      if (nestedGroups.length > 0) {
+        groups.push(...nestedGroups)
+        continue
+      }
+    }
+
+    const text = decodeFileBuffer(entry.data)
+    if (!text.trim()) continue
+    const groupName = extractGroupNameFromArchivePath(entry.path, baseName)
+    let parsed: ImportedGroup[]
+    if (format === 'xshell') {
+      parsed = parseXshell(text, groupName)
+    } else if (format === 'auto') {
+      const xs = parseXshell(text, groupName)
+      parsed = xs.some(g => g.commands.length > 0) ? xs : parseImportContent(text, 'auto', entry.path)
+    } else {
+      parsed = parseImportContent(text, format, entry.path)
+    }
+
+    for (const g of parsed) {
+      if (g.commands.length > 0) {
+        groups.push({
+          ...g,
+          name: g.name || groupName,
+        })
+      }
+    }
+  }
+
+  return groups
+}
+
 export function parseImportBuffer(
   buffer: ArrayBuffer,
   format: ImportFormat,
   fileName = '',
 ): ImportedGroup[] {
   const bytes = new Uint8Array(buffer)
+  const baseName = fileName.replace(/\.[^.]+$/, '') || 'Xshell'
+
   if (isZipBuffer(bytes)) {
     const entries = extractZipEntries(bytes)
-    const baseName = fileName.replace(/\.[^.]+$/, '') || 'Xshell'
-    const groups: ImportedGroup[] = []
-
-    const qblEntries = entries.filter(e => /\.(qbl|ini|txt)$/i.test(e.path))
-    const targetEntries = qblEntries.length > 0 ? qblEntries : entries
-
-    for (const entry of targetEntries) {
-      const text = decodeFileBuffer(entry.data)
-      if (!text.trim()) continue
-      const groupName = extractGroupNameFromArchivePath(entry.path, baseName)
-      const parsed =
-        format === 'auto' || format === 'xshell'
-          ? parseXshell(text, groupName)
-          : parseImportContent(text, format, groupName)
-      for (const g of parsed) {
-        if (g.commands.length > 0) {
-          groups.push({
-            ...g,
-            name: g.name || groupName,
-          })
-        }
-      }
-    }
-
-    groups.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
-    return groups.map(g => ({
-      ...g,
-      selected: true,
-      commands: g.commands.map(c => ({ ...c, selected: true })),
-    }))
+    return finalizeArchiveGroups(parseArchiveEntriesSync(entries, format, baseName))
   }
 
+  if (isTarBuffer(bytes)) {
+    const entries = extractTarEntries(bytes)
+    return finalizeArchiveGroups(parseArchiveEntriesSync(entries, format, baseName))
+  }
+
+  if (isGzipBuffer(bytes)) {
+    const z = getNodeZlib()
+    if (z && typeof z.gunzipSync === 'function') {
+      try {
+        const raw = z.gunzipSync(toNodeBuffer(bytes))
+        const inner = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+        return parseImportBuffer(
+          inner.buffer.slice(inner.byteOffset, inner.byteOffset + inner.byteLength) as ArrayBuffer,
+          format,
+          baseName,
+        )
+      } catch {
+        // fall through
+      }
+    }
+  }
+
+  const text = decodeFileBuffer(bytes)
+  return parseImportContent(text, format, fileName)
+}
+
+export async function parseImportBufferAsync(
+  buffer: ArrayBuffer,
+  format: ImportFormat,
+  fileName = '',
+  depth = 0,
+): Promise<ImportedGroup[]> {
+  const bytes = new Uint8Array(buffer)
+  const baseName = fileName.replace(/\.[^.]+$/, '') || 'Xshell'
+  const lowerName = fileName.toLowerCase()
+  const looksLikeArchiveExt = /\.(qblx|zip|7z|rar|tar|gz|tgz|cab|xts)$/i.test(lowerName)
+
+  let hasEncrypted = false
+
+  // 1. ZIP (including PK00, preamble ZIP, ZIP64, local-header fallback, Node zlib + Web DecompressionStream)
+  if (isZipBuffer(bytes)) {
+    const report = await extractZipEntriesAsync(bytes)
+    hasEncrypted = hasEncrypted || report.hasEncrypted
+    if (report.entries.length > 0) {
+      const groups = await parseArchiveEntriesAsync(report.entries, format, baseName, depth)
+      if (groups.length > 0) return finalizeArchiveGroups(groups)
+    }
+  }
+
+  // 2. GZIP (including .tar.gz or gzipped .qbl / .zip)
+  if (isGzipBuffer(bytes) && depth < 3) {
+    const inner = await gunzipBufferAsync(bytes)
+    if (inner && inner.length > 0) {
+      const innerGroups = await parseImportBufferAsync(
+        inner.buffer.slice(inner.byteOffset, inner.byteOffset + inner.byteLength) as ArrayBuffer,
+        format,
+        baseName,
+        depth + 1,
+      )
+      if (innerGroups.length > 0) return finalizeArchiveGroups(innerGroups)
+    }
+  }
+
+  // 3. Raw TAR
+  if (isTarBuffer(bytes)) {
+    const entries = extractTarEntries(bytes)
+    if (entries.length > 0) {
+      const groups = await parseArchiveEntriesAsync(entries, format, baseName, depth)
+      if (groups.length > 0) return finalizeArchiveGroups(groups)
+    }
+  }
+
+  // 4. Raw Zlib stream (e.g. 78 9C / 78 DA)
+  if (isZlibStreamBuffer(bytes) && depth < 3) {
+    const inflated = await inflateRawAsyncSafe(bytes)
+    if (inflated && inflated.length > 0) {
+      const innerGroups = await parseImportBufferAsync(
+        inflated.buffer.slice(inflated.byteOffset, inflated.byteOffset + inflated.byteLength) as ArrayBuffer,
+        format,
+        baseName,
+        depth + 1,
+      )
+      if (innerGroups.length > 0) return finalizeArchiveGroups(innerGroups)
+    }
+  }
+
+  // 5. System archive tool fallback (handles Deflate64, LZMA, BZip2, 7z, CAB, RAR, or proprietary ZIP edge cases)
+  if (
+    depth === 0 &&
+    !hasEncrypted &&
+    (isZipBuffer(bytes) || isOtherKnownArchive(bytes) || looksLikeArchiveExt)
+  ) {
+    const sysEntries = await extractViaSystemArchiveTool(bytes, fileName)
+    if (sysEntries.length > 0) {
+      const groups = await parseArchiveEntriesAsync(sysEntries, format, baseName, depth + 1)
+      if (groups.length > 0) return finalizeArchiveGroups(groups)
+    }
+  }
+
+  if (hasEncrypted) {
+    const err: any = new Error('ARCHIVE_ENCRYPTED')
+    err.code = 'ARCHIVE_ENCRYPTED'
+    throw err
+  }
+
+  // 6. Plain text fallback (e.g. single .qbl, .ini, .json, .csv, or uncompressed .qblx)
   const text = decodeFileBuffer(bytes)
   return parseImportContent(text, format, fileName)
 }
@@ -350,14 +1180,14 @@ export function parseXshell(content: string, fallbackGroupName = 'Xshell'): Impo
     }
   }
 
-  // 2. Fallback: Flat indexed keys like Command_0_Label / Label_0 + Command_0
+  // 2. Fallback: Flat indexed keys like Command_0_Label / Button_0_Name / Label_0 + Command_0
   const flatBuckets: Record<string, Record<string, string>> = {}
   for (const [secName, kv] of Object.entries(sections)) {
     if (/^(quickcommand|command|item|entry)[_\s-]?\d+$/i.test(secName)) continue
     for (const [k, v] of Object.entries(kv)) {
-      let m = k.match(/^(?:Command|Item|QuickCommand)[_]?(\d+)[_]?(Label|Name|Text|Command|String|SendEnter|AddCR|Type)$/i)
+      let m = k.match(/^(?:Command|Button|Item|QuickCommand)[_]?(\d+)[_]?(Label|Name|Text|Command|Action|String|SendEnter|AddCR|CR|Type)$/i)
       if (!m) {
-        m = k.match(/^(Label|Name|Text|Command|String|SendEnter|AddCR|Type)[_]?(\d+)$/i)
+        m = k.match(/^(Label|Name|Text|Command|Action|String|SendEnter|AddCR|CR|Type)[_]?(\d+)$/i)
         if (m) {
           const idx = m[2]
           const field = m[1].toLowerCase()
@@ -377,10 +1207,10 @@ export function parseXshell(content: string, fallbackGroupName = 'Xshell'): Impo
   const sortedFlatIndices = Object.keys(flatBuckets).sort((a, b) => Number(a) - Number(b))
   for (const idx of sortedFlatIndices) {
     const item = flatBuckets[idx]
-    const rawText = item.text ?? item.command ?? item.string ?? ''
+    const rawText = item.text ?? item.command ?? item.action ?? item.string ?? ''
     const label = item.label ?? item.name ?? ''
     if (!rawText && !label) continue
-    commands.push(normalizeImportedCommand(label, rawText, item.sendenter ?? item.addcr))
+    commands.push(normalizeImportedCommand(label, rawText, item.sendenter ?? item.addcr ?? item.cr))
   }
 
   // 3. Fallback: Section-per-command like [Command_0] Label=... Text=...
