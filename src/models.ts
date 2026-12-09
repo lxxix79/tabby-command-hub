@@ -196,11 +196,11 @@ export const DEFAULT_CONFIG: CommandHubConfig = {
   defaultLineDelayMs: 120,
   maxHistorySize: 100,
   commandHistory: [],
-  activeGroupId: 'grp_default',
+  activeGroupId: 'grp_example',
   groups: [
     {
-      id: 'grp_default',
-      name: 'default',
+      id: 'grp_example',
+      name: 'example',
       matchPattern: '',
       commands: [
         {
@@ -236,9 +236,9 @@ export const DEFAULT_CONFIG: CommandHubConfig = {
           color: '#ffd60a',
         },
         {
-          id: 'cmd_reboot',
-          name: 'reboot',
-          command: 'sudo reboot',
+          id: 'cmd_rm',
+          name: 'rm',
+          command: 'rm -rf example.file',
           appendNewline: true,
           confirm: true,
           color: '#ff453a',
