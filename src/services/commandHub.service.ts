@@ -42,6 +42,7 @@ export class CommandHubService implements OnDestroy {
   private splitFocusSub: Subscription | null = null
   private mountTimer: any = null
   private mounted = false
+  private hotkeysSuspended = false
 
   constructor(
     private app: AppService,
@@ -160,6 +161,7 @@ export class CommandHubService implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.resumeHotkeys()
     clearTimeout(this.mountTimer)
     this.subs.unsubscribe()
     this.splitFocusSub?.unsubscribe()
@@ -186,14 +188,76 @@ export class CommandHubService implements OnDestroy {
     }, 60)
   }
 
+  isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false
+    if (target.isContentEditable) return true
+    const tag = target.tagName
+    if (tag === 'TEXTAREA') return true
+    if (tag === 'INPUT') {
+      const type = ((target as HTMLInputElement).type || 'text').toLowerCase()
+      return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'color', 'range'].includes(type)
+    }
+    return false
+  }
+
+  isElementInsideCommandHub(node: Node | null): boolean {
+    if (!node) return false
+    const el = node instanceof Element ? node : node.parentElement
+    if (!el) return false
+    return Boolean(
+      el.closest('tabby-command-hub-host, tabby-command-hub-bar, .ch-overlay-portal, tabby-command-hub-settings'),
+    )
+  }
+
+  suspendHotkeys(): void {
+    if (this.hotkeysSuspended) return
+    this.hotkeysSuspended = true
+    try {
+      this.hotkeys.clearCurrentKeystrokes()
+      this.hotkeys.disable()
+    } catch {
+      this.hotkeysSuspended = false
+    }
+  }
+
+  resumeHotkeys(): void {
+    if (!this.hotkeysSuspended) return
+    this.hotkeysSuspended = false
+    try {
+      this.hotkeys.clearCurrentKeystrokes()
+      this.hotkeys.enable()
+    } catch {
+      // ignore
+    }
+  }
+
+  clearHotkeysBuffer(): void {
+    try {
+      this.hotkeys.clearCurrentKeystrokes()
+    } catch {
+      // ignore
+    }
+  }
+
+  syncHotkeySuspension(): void {
+    const active = document.activeElement
+    if (this.isEditableTarget(active) && this.isElementInsideCommandHub(active)) {
+      this.suspendHotkeys()
+    } else {
+      this.resumeHotkeys()
+    }
+  }
+
   toggleCollapsed(): void {
     this.store.collapsed = !this.store.collapsed
     this.save()
+    setTimeout(() => this.syncHotkeySuspension(), 0)
   }
 
   toggleInputBar(): void {
     this.store.showInputBar = !this.store.showInputBar
     this.save()
+    setTimeout(() => this.syncHotkeySuspension(), 0)
   }
 
   setInputBarHeight(height: number, persist = true): void {
@@ -524,6 +588,7 @@ export class CommandHubService implements OnDestroy {
     }
 
     if (!options?.keepFocus) {
+      this.resumeHotkeys()
       const focused = this.getFocusedTerminal()
       focused?.frontend?.focus()
     }

@@ -22,7 +22,15 @@ interface ContextMenuState {
 @Component({
   selector: 'tabby-command-hub-bar',
   template: `
-    <div class="ch-wrapper" *ngIf="hub.store.enabled" [class.ch-compact]="hub.store.compactMode">
+    <div
+      class="ch-wrapper"
+      *ngIf="hub.store.enabled"
+      [class.ch-compact]="hub.store.compactMode"
+      (keydown)="onUiKeydown($event)"
+      (keyup)="onUiKeyup($event)"
+      (focusin)="onUiFocusIn($event)"
+      (focusout)="onUiFocusOut($event)"
+    >
       <div
         class="ch-collapsed-bar"
         *ngIf="hub.store.collapsed"
@@ -250,7 +258,14 @@ interface ContextMenuState {
       </ng-container>
     </div>
 
-    <div #overlayPortal class="ch-overlay-portal">
+    <div
+      #overlayPortal
+      class="ch-overlay-portal"
+      (keydown)="onUiKeydown($event)"
+      (keyup)="onUiKeyup($event)"
+      (focusin)="onUiFocusIn($event)"
+      (focusout)="onUiFocusOut($event)"
+    >
       <div
         class="ch-glass-popover ch-context-menu"
         *ngIf="ctxMenu.visible && ctxMenu.cmd"
@@ -303,7 +318,7 @@ interface ContextMenuState {
             </div>
           </div>
           <div class="ch-modal-footer">
-            <button class="ch-btn-secondary" (click)="varModal.visible = false">{{ hub.t('cancel') }}</button>
+            <button class="ch-btn-secondary" (click)="closeModal('var')">{{ hub.t('cancel') }}</button>
             <button class="ch-btn-primary" (click)="submitVarModal()">{{ hub.t('sendEnter') }}</button>
           </div>
         </div>
@@ -336,7 +351,7 @@ interface ContextMenuState {
             </div>
           </div>
           <div class="ch-modal-footer">
-            <button class="ch-btn-secondary" (click)="confirmModal.visible = false">{{ hub.t('cancel') }}</button>
+            <button class="ch-btn-secondary" (click)="closeModal('confirm')">{{ hub.t('cancel') }}</button>
             <button class="ch-btn-danger" (click)="confirmAndExecute()">{{ hub.t('confirmSend') }}</button>
           </div>
         </div>
@@ -411,7 +426,7 @@ interface ContextMenuState {
             </div>
           </div>
           <div class="ch-modal-footer">
-            <button class="ch-btn-secondary" (click)="editModal.visible = false">{{ hub.t('cancel') }}</button>
+            <button class="ch-btn-secondary" (click)="closeModal('edit')">{{ hub.t('cancel') }}</button>
             <button class="ch-btn-primary" (click)="saveEditCmdModal()">{{ hub.t('save') }}</button>
           </div>
         </div>
@@ -443,7 +458,7 @@ interface ContextMenuState {
             </div>
           </div>
           <div class="ch-modal-footer">
-            <button class="ch-btn-secondary" (click)="groupModal.visible = false">{{ hub.t('cancel') }}</button>
+            <button class="ch-btn-secondary" (click)="closeModal('group')">{{ hub.t('cancel') }}</button>
             <button class="ch-btn-primary" (click)="saveGroupModal()">{{ hub.t('create') }}</button>
           </div>
         </div>
@@ -817,6 +832,7 @@ interface ContextMenuState {
       color: #e6edf3;
       font-size: 12px;
       font-family: "SF Mono", ui-monospace, monospace;
+      user-select: text;
     }
     .ch-hist-send-mini {
       border: 1px solid var(--ch-blue-soft-border);
@@ -1046,6 +1062,7 @@ interface ContextMenuState {
       font-size: 12px;
       color: var(--ch-blue-soft-fg);
       font-family: "SF Mono", ui-monospace, monospace;
+      user-select: text;
     }
     .ch-confirm-name { margin: 0; font-weight: 600; }
 
@@ -1167,6 +1184,8 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private sub = new Subscription()
+  private boundWindowKeydownCapture = (ev: KeyboardEvent) => this.onWindowKeydownCapture(ev)
+  private boundWindowKeyupCapture = (ev: KeyboardEvent) => this.onWindowKeyupCapture(ev)
 
   constructor(
     public hub: CommandHubService,
@@ -1187,9 +1206,14 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
       document.body.appendChild(el)
       this.overlayPortalEl = el
     }
+    window.addEventListener('keydown', this.boundWindowKeydownCapture, true)
+    window.addEventListener('keyup', this.boundWindowKeyupCapture, true)
   }
 
   ngOnDestroy(): void {
+    this.hub.resumeHotkeys()
+    window.removeEventListener('keydown', this.boundWindowKeydownCapture, true)
+    window.removeEventListener('keyup', this.boundWindowKeyupCapture, true)
     this.sub.unsubscribe()
     clearTimeout(this.groupHoverTimer)
     document.removeEventListener('mousemove', this.boundResizeMove)
@@ -1200,6 +1224,130 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
       this.overlayPortalEl.parentElement.removeChild(this.overlayPortalEl)
     }
     this.overlayPortalEl = null
+  }
+
+  @HostListener('window:focus')
+  onWindowFocus(): void {
+    this.hub.syncHotkeySuspension()
+  }
+
+  private isCopyShortcut(ev: KeyboardEvent): boolean {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return false
+    return ev.key.toLowerCase() === 'c' || ev.code === 'KeyC'
+  }
+
+  private isEditShortcut(ev: KeyboardEvent): boolean {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return false
+    const key = ev.key.toLowerCase()
+    const code = ev.code
+    return (
+      key === 'c' || code === 'KeyC' ||
+      key === 'x' || code === 'KeyX' ||
+      key === 'v' || code === 'KeyV' ||
+      key === 'a' || code === 'KeyA' ||
+      key === 'z' || code === 'KeyZ' ||
+      key === 'y' || code === 'KeyY'
+    )
+  }
+
+  private isSelectionInsideCommandHub(): boolean {
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed || !sel.toString()) return false
+    return (
+      this.hub.isElementInsideCommandHub(sel.anchorNode) &&
+      this.hub.isElementInsideCommandHub(sel.focusNode)
+    )
+  }
+
+  onUiFocusIn(ev: FocusEvent): void {
+    if (this.hub.isEditableTarget(ev.target)) {
+      this.hub.suspendHotkeys()
+    }
+  }
+
+  onUiFocusOut(ev: FocusEvent): void {
+    const next = ev.relatedTarget as Node | null
+    if (next && this.hub.isEditableTarget(next) && this.hub.isElementInsideCommandHub(next)) {
+      return
+    }
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
+  }
+
+  onUiKeydown(ev: KeyboardEvent): void {
+    if (this.isCopyShortcut(ev) || (this.hub.isEditableTarget(ev.target) && this.isEditShortcut(ev))) {
+      ev.stopPropagation()
+      this.hub.clearHotkeysBuffer()
+    }
+  }
+
+  onUiKeyup(ev: KeyboardEvent): void {
+    if (this.isCopyShortcut(ev) || (this.hub.isEditableTarget(ev.target) && this.isEditShortcut(ev))) {
+      ev.stopPropagation()
+      this.hub.clearHotkeysBuffer()
+    }
+  }
+
+  private onWindowKeydownCapture(ev: KeyboardEvent): void {
+    if (!this.isCopyShortcut(ev)) return
+
+    const activeEditableInHub =
+      (this.hub.isEditableTarget(ev.target) && this.hub.isElementInsideCommandHub(ev.target as Node)) ||
+      (this.hub.isEditableTarget(document.activeElement) && this.hub.isElementInsideCommandHub(document.activeElement))
+
+    if (activeEditableInHub) {
+      // Ensure Tabby hotkeys stay suspended and never intercept native copy in inputs/textareas
+      this.hub.suspendHotkeys()
+      this.hub.clearHotkeysBuffer()
+      ev.stopPropagation()
+      return
+    }
+
+    // Handle Ctrl+C when user selects read-only text inside Command Hub (e.g. history/preview) while terminal keeps focus
+    if (this.isSelectionInsideCommandHub()) {
+      const text = window.getSelection()?.toString() || ''
+      if (!text) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      ev.stopImmediatePropagation()
+      this.hub.clearHotkeysBuffer()
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {
+          try {
+            document.execCommand('copy')
+          } catch {
+            // ignore
+          }
+        })
+      } else {
+        try {
+          document.execCommand('copy')
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  private onWindowKeyupCapture(ev: KeyboardEvent): void {
+    if (!this.isCopyShortcut(ev)) return
+    const inHub =
+      this.hub.isElementInsideCommandHub(ev.target as Node) ||
+      this.hub.isElementInsideCommandHub(document.activeElement) ||
+      this.isSelectionInsideCommandHub()
+    if (inHub) {
+      ev.stopPropagation()
+      this.hub.clearHotkeysBuffer()
+    }
+  }
+
+  closeModal(modal: 'var' | 'confirm' | 'edit' | 'group'): void {
+    if (modal === 'var') this.varModal.visible = false
+    else if (modal === 'confirm') this.confirmModal.visible = false
+    else if (modal === 'edit') this.editModal.visible = false
+    else if (modal === 'group') this.groupModal.visible = false
+    this.resetModalPosition()
+    this.cdr.detectChanges()
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
   }
 
   get modalTransform(): string {
@@ -1220,12 +1368,7 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
     const shouldClose = this.backdropMouseDown && ev.target === ev.currentTarget
     this.backdropMouseDown = false
     if (!shouldClose) return
-    if (modal === 'var') this.varModal.visible = false
-    else if (modal === 'confirm') this.confirmModal.visible = false
-    else if (modal === 'edit') this.editModal.visible = false
-    else if (modal === 'group') this.groupModal.visible = false
-    this.resetModalPosition()
-    this.cdr.detectChanges()
+    this.closeModal(modal)
   }
 
   onModalDragStart(ev: MouseEvent): void {
@@ -1321,6 +1464,7 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
     this.groupModal.visible = false
     this.resetModalPosition()
     this.cdr.detectChanges()
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
   }
 
   onResizeStart(ev: MouseEvent): void {
@@ -1618,6 +1762,7 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
     const rendered = this.getVarPreview()
     const { cmd, target } = this.varModal
     this.varModal.visible = false
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
     this.proceedExecution(cmd, rendered, target)
   }
 
@@ -1657,6 +1802,7 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
       parseEscapes,
     } = this.confirmModal
     this.confirmModal.visible = false
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
     if (clearManualInput) {
       this.manualInput = ''
       this.historyIndex = -1
@@ -1723,6 +1869,7 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
     })
     this.editModal.visible = false
     this.cdr.detectChanges()
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
   }
 
   openAddGroupModal(): void {
@@ -1736,5 +1883,6 @@ export class CommandBarComponent implements OnInit, AfterViewInit, OnDestroy {
     this.hub.addGroup(this.groupModal.name, this.groupModal.matchPattern)
     this.groupModal.visible = false
     this.cdr.detectChanges()
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
   }
 }

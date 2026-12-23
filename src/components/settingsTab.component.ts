@@ -17,7 +17,13 @@ type SettingsSection = 'manage' | 'display' | 'execution' | 'import'
 @Component({
   selector: 'tabby-command-hub-settings',
   template: `
-    <div class="chs-root">
+    <div
+      class="chs-root"
+      (keydown)="onUiKeydown($event)"
+      (keyup)="onUiKeyup($event)"
+      (focusin)="onUiFocusIn($event)"
+      (focusout)="onUiFocusOut($event)"
+    >
       <div class="chs-header">
         <div class="chs-title-wrap">
           <h3 class="chs-title">Command Hub</h3>
@@ -1074,6 +1080,50 @@ export class CommandHubSettingsTabComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.sub.unsubscribe()
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
+  }
+
+  private isCopyOrEditShortcut(ev: KeyboardEvent): boolean {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return false
+    const key = ev.key.toLowerCase()
+    const code = ev.code
+    if (!ev.shiftKey && (key === 'c' || code === 'KeyC')) return true
+    if (!this.hub.isEditableTarget(ev.target)) return false
+    return (
+      key === 'x' || code === 'KeyX' ||
+      key === 'v' || code === 'KeyV' ||
+      key === 'a' || code === 'KeyA' ||
+      key === 'z' || code === 'KeyZ' ||
+      key === 'y' || code === 'KeyY'
+    )
+  }
+
+  onUiFocusIn(ev: FocusEvent): void {
+    if (this.hub.isEditableTarget(ev.target)) {
+      this.hub.suspendHotkeys()
+    }
+  }
+
+  onUiFocusOut(ev: FocusEvent): void {
+    const next = ev.relatedTarget as Node | null
+    if (next && this.hub.isEditableTarget(next) && this.hub.isElementInsideCommandHub(next)) {
+      return
+    }
+    setTimeout(() => this.hub.syncHotkeySuspension(), 0)
+  }
+
+  onUiKeydown(ev: KeyboardEvent): void {
+    if (this.isCopyOrEditShortcut(ev)) {
+      ev.stopPropagation()
+      this.hub.clearHotkeysBuffer()
+    }
+  }
+
+  onUiKeyup(ev: KeyboardEvent): void {
+    if (this.isCopyOrEditShortcut(ev)) {
+      ev.stopPropagation()
+      this.hub.clearHotkeysBuffer()
+    }
   }
 
   selectGroup(g: CommandGroup): void {
